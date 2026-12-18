@@ -7,3 +7,4 @@ google-auth
 kenat
 streamlit-folium
 streamlit-geolocation
+urllib3
