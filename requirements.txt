@@ -4,4 +4,3 @@ plotly
 reportlab
 gspread
 google-auth
-kenat
