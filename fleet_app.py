@@ -1,16 +1,18 @@
 """
-FLEET COMMAND v5.4 - Furniture Delivery Company Edition
-========================================================
-Built for Eleganza HOMES (7 vehicles, no revenue tracking)
-
-Core flow:
-  1. Manager creates delivery task → driver sees it
-     OR Driver requests → Manager approves → driver sees it
-  2. Driver taps HUGE "START TRIP" button → GPS auto-captured
-  3. Driver taps HUGE "END TRIP" button → GPS auto-captured, distance computed
-  4. Manager sees everything in Deliveries page
-
-No typing. No map tapping. Just two big buttons.
+FLEET COMMAND v6.0 - Animated Delivery & Fleet Platform
+=======================================================
+Built for Furniture Delivery (7 Vehicles) - No revenue tracking.
+Fixes:
+  * Fixed assigned deliveries hidden (0.0 vs NaN GPS bug)
+  * Fixed Google Sheets column expansion limits
+  * Fixed PAGES tuple order
+  * Works even if GPS fails (status-driven state machine)
+Motion Graphics:
+  * Aurora background + shimmering gold brand bar
+  * Animated pulsing radar & driving truck SVG on active trips
+  * Shimmer sweep on primary buttons
+  * Slide-in notifications & staggered KPI card animations
+  * Animated route lines & hover glow cards
 """
 import base64
 import datetime as dt
@@ -77,14 +79,14 @@ except Exception:
     HAS_GEOLOC = False
 
 st.set_page_config(
-    page_title="Fleet Command | Delivery Platform",
+    page_title="Fleet Command | Furniture Delivery",
     page_icon="🚚",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
 # ---------------------------------------------------------------------------
-# Eleganza palette
+# Palette
 # ---------------------------------------------------------------------------
 BLACK_BG = "#090A0C"
 CARD_BLACK = "#111317"
@@ -100,33 +102,85 @@ RED_HEX = "#EF4444"
 BLUE_HEX = "#38BDF8"
 
 # ---------------------------------------------------------------------------
-# CSS
+# Motion Graphics CSS + Eleganza Theme
 # ---------------------------------------------------------------------------
 st.markdown(f"""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+
+@keyframes auroraMove {{
+    0% {{ background-position: 0% 50%; }}
+    50% {{ background-position: 100% 50%; }}
+    100% {{ background-position: 0% 50%; }}
+}}
+@keyframes slideUp {{
+    from {{ opacity: 0; transform: translateY(18px); }}
+    to {{ opacity: 1; transform: translateY(0); }}
+}}
+@keyframes slideInRight {{
+    from {{ opacity: 0; transform: translateX(30px); }}
+    to {{ opacity: 1; transform: translateX(0); }}
+}}
+@keyframes pulseGlow {{
+    0%, 100% {{ box-shadow: 0 0 0 0 rgba(16,185,129,0.45), 0 8px 24px rgba(0,0,0,0.45); }}
+    50% {{ box-shadow: 0 0 0 10px rgba(16,185,129,0), 0 8px 24px rgba(0,0,0,0.45); }}
+}}
+@keyframes goldPulse {{
+    0%, 100% {{ box-shadow: 0 0 0 0 rgba(212,175,55,0.5), 0 8px 24px rgba(0,0,0,0.45); }}
+    50% {{ box-shadow: 0 0 0 10px rgba(212,175,55,0), 0 8px 24px rgba(0,0,0,0.45); }}
+}}
+@keyframes shimmerSweep {{
+    0% {{ left: -100%; }}
+    100% {{ left: 200%; }}
+}}
+@keyframes radarRing {{
+    0% {{ transform: scale(0.6); opacity: 0.8; }}
+    100% {{ transform: scale(2.4); opacity: 0; }}
+}}
+@keyframes truckDrive {{
+    0%, 100% {{ transform: translateX(0); }}
+    50% {{ transform: translateX(8px); }}
+}}
+@keyframes dashMove {{
+    to {{ stroke-dashoffset: -24; }}
+}}
+@keyframes pulseDot {{
+    0%, 100% {{ opacity: 1; transform: scale(1); }}
+    50% {{ opacity: 0.4; transform: scale(0.82); }}
+}}
 
 html, body, [class*="css"] {{
     font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
     font-size: 13.5px !important;
 }}
 .stApp {{
-    background: radial-gradient(circle at top right, #14171F 0%, {BLACK_BG} 55%) !important;
+    background: radial-gradient(circle at 20% 0%, #171B24 0%, #0C0F16 45%, {BLACK_BG} 100%) !important;
+    background-size: 180% 180% !important;
+    animation: auroraMove 16s ease infinite !important;
     color: {IVORY_HEX} !important;
 }}
 header[data-testid="stHeader"] {{ background-color: transparent !important; }}
 footer, [data-testid="stDecoration"] {{ display: none !important; }}
-.block-container {{ padding-top: 1.4rem !important; padding-bottom: 3rem !important; max-width: 1560px; }}
-hr {{ border-color: {BORDER_DARK} !important; margin: 1.2rem 0 !important; }}
+.block-container {{ padding-top: 1.2rem !important; padding-bottom: 3rem !important; max-width: 1560px; }}
+hr {{ border-color: {BORDER_DARK} !important; margin: 1.1rem 0 !important; }}
 
+/* Brand header with animated shimmer line */
 .brand-header {{
+    position: relative; overflow: hidden;
     display: flex; align-items: center; justify-content: space-between;
     background: linear-gradient(135deg, rgba(24,27,33,0.96) 0%, rgba(15,17,22,0.98) 100%);
     padding: 16px 26px; border-radius: 16px;
-    border: 1px solid rgba(212, 175, 55, 0.25);
+    border: 1px solid rgba(212, 175, 55, 0.28);
     border-left: 4px solid {CASHMERE_HEX};
-    margin-bottom: 20px;
+    margin-bottom: 18px;
     box-shadow: 0 12px 32px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.06);
+    animation: slideUp 0.45s ease-out;
+}}
+.brand-header::after {{
+    content: ""; position: absolute; top: 0; left: -100%;
+    width: 60%; height: 2px;
+    background: linear-gradient(90deg, transparent, {CASHMERE_HEX}, transparent);
+    animation: shimmerSweep 4.5s infinite;
 }}
 .brand-left {{ display: flex; align-items: center; gap: 16px; }}
 .brand-title {{
@@ -147,15 +201,21 @@ hr {{ border-color: {BORDER_DARK} !important; margin: 1.2rem 0 !important; }}
     font-size: 11.5px !important; font-weight: 600; text-align: right;
 }}
 
+/* Metric cards */
 div[data-testid="stMetric"] {{
     background: linear-gradient(180deg, {ELEVATED_BLACK} 0%, {CARD_BLACK} 100%) !important;
     padding: 15px 18px; border-radius: 14px;
     border: 1px solid {BORDER_DARK};
     border-top: 2px solid rgba(212, 175, 55, 0.55);
     box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
-    transition: transform 0.2s ease;
+    transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+    animation: slideUp 0.4s ease-out both;
 }}
-div[data-testid="stMetric"]:hover {{ transform: translateY(-2px); }}
+div[data-testid="stMetric"]:hover {{
+    transform: translateY(-3px) scale(1.01);
+    border-color: rgba(212, 175, 55, 0.8);
+    box-shadow: 0 12px 28px rgba(212, 175, 55, 0.12);
+}}
 div[data-testid="stMetric"] label {{
     color: {STONE_HEX} !important; font-size: 10.5px !important;
     font-weight: 700 !important; text-transform: uppercase; letter-spacing: 0.9px;
@@ -172,7 +232,6 @@ div[data-testid="stMetricValue"] {{
     border-bottom: 1px solid rgba(212,175,55,0.28);
     margin-bottom: 0.8rem;
 }}
-.stApp h4 {{ font-weight: 600 !important; color: {IVORY_HEX}; }}
 section[data-testid="stSidebar"] h3 {{
     font-family: 'Plus Jakarta Sans', sans-serif !important;
     font-size: 10.5px !important; letter-spacing: 1.6px;
@@ -180,6 +239,7 @@ section[data-testid="stSidebar"] h3 {{
     border-bottom: none; padding-bottom: 0;
 }}
 
+/* Tabs */
 div[data-baseweb="tab-list"] {{
     gap: 6px !important; background: {CARD_BLACK} !important;
     padding: 7px; border-radius: 12px;
@@ -189,21 +249,25 @@ div[data-baseweb="tab-list"] {{
     border-radius: 9px !important; padding: 8px 14px !important;
     color: {STONE_HEX} !important; background-color: transparent !important;
     font-weight: 500; font-size: 13px !important;
+    transition: all 0.18s ease;
 }}
 .stTabs [aria-selected="true"] {{
-    background: linear-gradient(135deg, rgba(212,175,55,0.18) 0%, rgba(212,175,55,0.06) 100%) !important;
+    background: linear-gradient(135deg, rgba(212,175,55,0.22) 0%, rgba(212,175,55,0.06) 100%) !important;
     color: {CASHMERE_HEX} !important; font-weight: 700 !important;
-    border: 1px solid rgba(212,175,55,0.6) !important;
+    border: 1px solid rgba(212,175,55,0.65) !important;
 }}
 
+/* Radio nav */
 div[role="radiogroup"] {{ gap: 6px !important; flex-wrap: wrap !important; }}
 div[role="radiogroup"] label {{
     background: {CARD_BLACK} !important; border: 1px solid {BORDER_DARK} !important;
     border-radius: 9px !important; padding: 7px 13px !important; margin: 0 !important;
+    transition: all 0.16s ease;
 }}
+div[role="radiogroup"] label:hover {{ transform: translateY(-1px); border-color: rgba(212,175,55,0.4) !important; }}
 div[role="radiogroup"] label:has(input:checked) {{
-    background: linear-gradient(135deg, rgba(212,175,55,0.18) 0%, rgba(212,175,55,0.06) 100%) !important;
-    border-color: rgba(212,175,55,0.6) !important;
+    background: linear-gradient(135deg, rgba(212,175,55,0.20) 0%, rgba(212,175,55,0.06) 100%) !important;
+    border-color: rgba(212,175,55,0.65) !important;
     color: {CASHMERE_HEX} !important; font-weight: 700 !important;
 }}
 div[role="radiogroup"] label p {{ font-size: 12.5px !important; margin: 0 !important; color: inherit !important; }}
@@ -231,16 +295,28 @@ div[data-baseweb="input"], div[data-baseweb="select"] > div, div[data-baseweb="t
 div[data-baseweb="input"]:focus-within,
 div[data-baseweb="select"] > div:focus-within,
 div[data-baseweb="textarea"]:focus-within {{
-    border-color: {CASHMERE_HEX} !important; box-shadow: 0 0 0 3px rgba(212,175,55,0.14);
+    border-color: {CASHMERE_HEX} !important; box-shadow: 0 0 0 3px rgba(212,175,55,0.18);
 }}
 
+/* Animated Shimmer Buttons */
 .stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {{
-    border-radius: 9px; font-weight: 600; min-height: 44px;
+    position: relative; overflow: hidden;
+    border-radius: 10px; font-weight: 700; min-height: 44px;
+    transition: transform 0.18s ease, box-shadow 0.18s ease;
 }}
+.stButton > button:active {{ transform: scale(0.98); }}
 button[kind="primary"] {{
     background: linear-gradient(135deg, #D4AF37 0%, #B89024 100%) !important;
-    color: {BLACK_BG} !important; font-weight: 700 !important;
-    border: none !important; border-radius: 9px !important;
+    color: {BLACK_BG} !important; font-weight: 800 !important;
+    border: none !important; border-radius: 10px !important;
+    box-shadow: 0 6px 20px rgba(212,175,55,0.28);
+    animation: goldPulse 2.6s infinite;
+}}
+button[kind="primary"]::after {{
+    content: ""; position: absolute; top: 0; left: -100%;
+    width: 60%; height: 100%;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.35), transparent);
+    animation: shimmerSweep 2.8s infinite;
 }}
 
 ::-webkit-scrollbar {{ width: 9px; height: 9px; }}
@@ -255,6 +331,7 @@ button[kind="primary"] {{
     background: linear-gradient(135deg, rgba(212,175,55,0.12), rgba(24,27,33,0.96));
     border: 1px solid rgba(212,175,55,0.32);
     border-radius: 16px; padding: 16px 22px; margin-bottom: 16px;
+    animation: slideUp 0.4s ease-out;
 }}
 .erp-hero-title {{
     font-family: 'Cormorant Garamond', Georgia, serif;
@@ -262,17 +339,19 @@ button[kind="primary"] {{
 }}
 .erp-hero-sub {{ font-size: 11px; letter-spacing: 1.6px; text-transform: uppercase; color: {STONE_HEX}; margin-top: 3px; }}
 .erp-pill {{
-    background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.45);
+    background: rgba(16,185,129,0.14); border: 1px solid rgba(16,185,129,0.5);
     color: {SAGE_HEX}; border-radius: 999px;
     padding: 4px 12px; font-size: 11px; font-weight: 700;
 }}
 .erp-section {{
     display: flex; align-items: baseline; gap: 12px;
-    margin: 22px 0 10px; padding-left: 12px;
+    margin: 20px 0 10px; padding-left: 12px;
     border-left: 3px solid {CASHMERE_HEX};
+    animation: slideUp 0.35s ease-out;
 }}
 .erp-section-title {{ font-size: 15px; font-weight: 700; color: {IVORY_HEX}; }}
 .erp-section-cap {{ font-size: 11.5px; color: {STONE_HEX}; }}
+
 .erp-kpis {{
     display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
     gap: 12px; margin: 6px 0 14px;
@@ -283,7 +362,10 @@ button[kind="primary"] {{
     border-top: 2px solid rgba(212,175,55,0.55);
     border-radius: 14px; padding: 14px 16px;
     box-shadow: 0 8px 20px rgba(0,0,0,0.45);
+    transition: transform 0.2s ease, border-color 0.2s ease;
+    animation: slideUp 0.4s ease-out both;
 }}
+.erp-kpi:hover {{ transform: translateY(-3px); border-color: rgba(212,175,55,0.7); }}
 .erp-kpi.good {{ border-top-color: {SAGE_HEX}; }}
 .erp-kpi.warn {{ border-top-color: {AMBER_HEX}; }}
 .erp-kpi.bad {{ border-top-color: {RED_HEX}; }}
@@ -291,11 +373,13 @@ button[kind="primary"] {{
 .erp-kpi-label {{ font-size: 10.5px; font-weight: 700; letter-spacing: 0.9px; text-transform: uppercase; color: {STONE_HEX}; }}
 .erp-kpi-value {{ font-size: 22px; font-weight: 700; color: {IVORY_HEX}; margin-top: 6px; font-variant-numeric: tabular-nums; }}
 .erp-kpi-sub {{ font-size: 11.5px; color: {STONE_HEX}; margin-top: 4px; }}
+
 .erp-alert {{
     display: flex; gap: 12px; align-items: flex-start;
     background: {CARD_BLACK}; border: 1px solid {BORDER_DARK};
     border-left: 4px solid {CASHMERE_HEX};
     border-radius: 10px; padding: 10px 14px; margin-bottom: 8px;
+    animation: slideInRight 0.35s ease-out;
 }}
 .erp-alert.bad {{ border-left-color: {RED_HEX}; }}
 .erp-alert.warn {{ border-left-color: {AMBER_HEX}; }}
@@ -303,28 +387,50 @@ button[kind="primary"] {{
 .erp-alert b {{ color: {IVORY_HEX}; font-size: 13px; }}
 .erp-alert span {{ color: {STONE_HEX}; font-size: 12px; }}
 
-/* Driver portal — HUGE buttons */
-.driver-action {{
-    display: block; width: 100%;
-    padding: 24px 32px; font-size: 20px; font-weight: 700;
-    border-radius: 16px; text-align: center;
-    border: none; cursor: pointer;
-    letter-spacing: 1px;
-    margin: 8px 0;
+/* Driver animated delivery cards */
+.delivery-card-ready {{
+    position: relative; overflow: hidden;
+    background: linear-gradient(135deg, rgba(212,175,55,0.14), rgba(24,27,33,0.97));
+    border: 2px solid rgba(212,175,55,0.55);
+    border-radius: 18px; padding: 22px 24px; margin-bottom: 14px;
+    animation: slideUp 0.4s ease-out, goldPulse 3s infinite;
+}}
+.delivery-card-active {{
+    position: relative; overflow: hidden;
+    background: linear-gradient(135deg, rgba(16,185,129,0.16), rgba(24,27,33,0.97));
+    border: 2px solid rgba(16,185,129,0.65);
+    border-radius: 18px; padding: 22px 24px; margin-bottom: 14px;
+    animation: slideUp 0.4s ease-out, pulseGlow 2.2s infinite;
+}}
+.radar-wrap {{
+    position: absolute; right: 22px; top: 22px;
+    width: 64px; height: 64px; display: flex; align-items: center; justify-content: center;
+}}
+.radar-ring {{
+    position: absolute; width: 40px; height: 40px; border-radius: 50%;
+    border: 2px solid {SAGE_HEX}; opacity: 0;
+    animation: radarRing 2s infinite ease-out;
+}}
+.radar-ring.delay {{ animation-delay: 1s; }}
+.truck-icon {{ font-size: 28px; animation: truckDrive 1.4s ease-in-out infinite; }}
+.live-dot {{
+    display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+    background: {SAGE_HEX}; margin-right: 6px;
+    animation: pulseDot 1.2s infinite;
 }}
 
 @media (max-width: 768px) {{
-    .block-container {{ padding: 0.8rem 0.75rem 3rem 0.75rem !important; }}
+    .block-container {{ padding: 0.75rem 0.7rem 3rem 0.7rem !important; }}
     .brand-title {{ font-size: 18px !important; letter-spacing: 2px; }}
     .brand-sub {{ display: none; }}
-    .stButton > button, .stFormSubmitButton > button {{ min-height: 56px !important; font-size: 16px !important; }}
+    .stButton > button, .stFormSubmitButton > button {{ min-height: 58px !important; font-size: 17px !important; }}
     div[role="radiogroup"] label {{ padding: 8px 10px !important; flex: 1 1 auto; justify-content: center; }}
 }}
 </style>
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
-# SCHEMA — new fields for delivery context
+# Schema
 # ---------------------------------------------------------------------------
 SCHEMA = {
     "Vehicles": ["Plate", "Type", "Make_Model", "Year", "Status", "Odometer",
@@ -336,8 +442,6 @@ SCHEMA = {
                  "Odometer", "Station", "Full_Tank", "Notes"],
     "Maintenance": ["Date", "Plate", "Type", "Description", "Cost", "Odometer",
                     "Vendor", "Next_Service_Km", "Next_Service_Date"],
-    # Trips renamed conceptually to "Deliveries" but kept same table for compatibility
-    # New fields: Task_Type, Customer_Name, Customer_Phone, Task_Notes
     "Trips": ["Date", "Plate", "Driver", "From", "To", "Start_Km", "End_Km",
               "Distance", "Cargo", "Revenue", "Status", "Requested_By",
               "Approval_Status", "Approved_By", "Approval_Note",
@@ -404,7 +508,7 @@ LOCAL_DB = os.environ.get("FLEET_DB_PATH", "fleet_data.db")
 DEFAULT_MAP_CENTER = (9.03, 38.74)
 
 # ---------------------------------------------------------------------------
-# Ethiopian calendar
+# Ethiopian Calendar
 # ---------------------------------------------------------------------------
 ETH_MONTHS = ["Meskerem", "Tikimt", "Hidar", "Tahsas", "Tir", "Yekatit",
               "Megabit", "Miazia", "Ginbot", "Sene", "Hamle", "Nehase", "Pagume"]
@@ -506,7 +610,7 @@ def eth_date_input(label, default=None, key=""):
 
 
 # ---------------------------------------------------------------------------
-# Map helpers
+# Map Helpers
 # ---------------------------------------------------------------------------
 def haversine_km(lat1, lng1, lat2, lng2):
     try:
@@ -515,6 +619,10 @@ def haversine_km(lat1, lng1, lat2, lng2):
     except (TypeError, ValueError):
         return 0.0
     if any(math.isnan(v) for v in [lat1, lng1, lat2, lng2]):
+        return 0.0
+    if lat1 == 0 and lng1 == 0:
+        return 0.0
+    if lat2 == 0 and lng2 == 0:
         return 0.0
     R = 6371.0
     lat1, lng1, lat2, lng2 = map(math.radians, [lat1, lng1, lat2, lng2])
@@ -525,9 +633,10 @@ def haversine_km(lat1, lng1, lat2, lng2):
     return 2 * R * math.asin(math.sqrt(a))
 
 
-def route_map_simple(start, end, height=300, key_suffix=""):
-    """Simple line map between two coords."""
+def route_map_simple(start, end, height=280, key_suffix=""):
     if not HAS_FOLIUM or start is None or end is None:
+        return
+    if (start[0] == 0 and start[1] == 0) or (end[0] == 0 and end[1] == 0):
         return
     center = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]
     zoom = 8
@@ -556,22 +665,23 @@ def route_map_simple(start, end, height=300, key_suffix=""):
 
 
 def trip_trail_map(start, end, waypoints_df=None, current=None,
-                   height=350, key_suffix=""):
-    """Show trail with waypoints."""
+                   height=340, key_suffix=""):
     if not HAS_FOLIUM:
         return
     pts = []
-    if start is not None:
+    if start is not None and not (start[0] == 0 and start[1] == 0):
         pts.append(start)
     if waypoints_df is not None and not waypoints_df.empty:
         for r in waypoints_df.itertuples():
             try:
-                pts.append((float(r.Lat), float(r.Lng)))
+                la, ln = float(r.Lat), float(r.Lng)
+                if la != 0 or ln != 0:
+                    pts.append((la, ln))
             except Exception:
                 continue
-    if end is not None:
+    if end is not None and not (end[0] == 0 and end[1] == 0):
         pts.append(end)
-    elif current is not None:
+    elif current is not None and not (current[0] == 0 and current[1] == 0):
         pts.append(current)
     if not pts:
         return
@@ -593,24 +703,25 @@ def trip_trail_map(start, end, waypoints_df=None, current=None,
 
     m = folium.Map(location=center, zoom_start=zoom, height=height)
 
-    if start is not None:
+    if start is not None and not (start[0] == 0 and start[1] == 0):
         folium.Marker(start, popup="🟢 Start",
                       icon=folium.Icon(color="green", icon="play")).add_to(m)
-    if end is not None:
+    if end is not None and not (end[0] == 0 and end[1] == 0):
         folium.Marker(end, popup="🔴 End",
                       icon=folium.Icon(color="red", icon="stop")).add_to(m)
-    elif current is not None:
+    elif current is not None and not (current[0] == 0 and current[1] == 0):
         folium.Marker(current, popup="🔵 Current",
                       icon=folium.Icon(color="blue", icon="truck")).add_to(m)
 
     if waypoints_df is not None and not waypoints_df.empty:
         for r in waypoints_df.itertuples():
             try:
-                folium.CircleMarker(
-                    [float(r.Lat), float(r.Lng)],
-                    radius=3, color=CASHMERE_HEX, fill=True,
-                    fill_opacity=0.7,
-                ).add_to(m)
+                la, ln = float(r.Lat), float(r.Lng)
+                if la != 0 or ln != 0:
+                    folium.CircleMarker(
+                        [la, ln], radius=3, color=CASHMERE_HEX,
+                        fill=True, fill_opacity=0.7,
+                    ).add_to(m)
             except Exception:
                 continue
 
@@ -626,7 +737,7 @@ def trip_trail_map(start, end, waypoints_df=None, current=None,
 
 
 # ---------------------------------------------------------------------------
-# UI helpers
+# UI Helpers
 # ---------------------------------------------------------------------------
 def erp_section(title, caption=""):
     cap = f'<span class="erp-section-cap">{caption}</span>' if caption else ""
@@ -638,11 +749,12 @@ def erp_section(title, caption=""):
 
 def erp_kpi_html(items):
     cells = []
-    for it in items:
+    for idx, it in enumerate(items):
         label, value, sub, tone = (list(it) + ["", "", "", ""])[:4]
         cls = f"erp-kpi {tone}".strip()
+        delay = idx * 0.05
         cells.append(
-            f'<div class="{cls}">'
+            f'<div class="{cls}" style="animation-delay:{delay:.2f}s;">'
             f'<div class="erp-kpi-label">{label}</div>'
             f'<div class="erp-kpi-value">{value}</div>'
             f'<div class="erp-kpi-sub">{sub}</div></div>')
@@ -668,7 +780,7 @@ def health_badge(score):
 
 
 # ---------------------------------------------------------------------------
-# Data helpers
+# Data Helpers
 # ---------------------------------------------------------------------------
 def num(x):
     try:
@@ -728,7 +840,7 @@ def _frame_from_sqlite(df, title):
 
 
 # ---------------------------------------------------------------------------
-# Backend
+# Backend (Sheets / SQLite)
 # ---------------------------------------------------------------------------
 def _has_gsheets():
     if not HAS_GS:
@@ -973,39 +1085,80 @@ def notify(to_user, title, message, ntype="info"):
 
 
 # ---------------------------------------------------------------------------
-# Trip state helpers
+# FIXED Trip State Helpers (0.0-safe + status-driven)
 # ---------------------------------------------------------------------------
+def _is_truthy_time(val):
+    if val is None:
+        return False
+    try:
+        if pd.isna(val):
+            return False
+    except Exception:
+        pass
+    return str(val).strip() not in ("", "0", "nan", "None", "NaT")
+
+
 def get_ready_to_start(trips, driver_name):
-    """Trips approved but not started (no Start_Lat)."""
+    """Approved/Assigned tasks that have NOT started yet (status-driven)."""
     if trips.empty:
         return pd.DataFrame()
     mine = trips[trips["Driver"].str.lower() == driver_name.lower()]
     if mine.empty:
         return pd.DataFrame()
+
+    # Must be approved
     approved = mine[mine["Approval_Status"].str.lower() == "approved"]
     if approved.empty:
         return pd.DataFrame()
-    if "Start_Lat" not in approved.columns:
-        return approved
-    not_started = approved[approved["Start_Lat"].isna()]
-    # Also exclude Completed/Cancelled
-    active_statuses = not_started["Status"].str.lower()
-    return not_started[~active_statuses.isin(["completed", "cancelled"])]
+
+    # Exclude already completed/cancelled/in-progress
+    st_lower = approved["Status"].str.lower().fillna("")
+    not_done = approved[~st_lower.isin(["completed", "cancelled", "in progress"])]
+
+    # Also exclude rows that already have Start_Time saved
+    if not not_done.empty and "Start_Time" in not_done.columns:
+        has_started = not_done["Start_Time"].apply(_is_truthy_time)
+        not_done = not_done[~has_started]
+
+    return not_done
 
 
 def get_in_progress(trips, driver_name=None):
-    if trips.empty or "Start_Lat" not in trips.columns:
+    """Trips that are currently ON THE WAY."""
+    if trips.empty:
         return pd.DataFrame()
     d = trips if driver_name is None else \
         trips[trips["Driver"].str.lower() == driver_name.lower()]
     if d.empty:
         return pd.DataFrame()
-    return d[d["Start_Lat"].notna() & d["End_Lat"].isna() &
-             (d["Status"].str.lower() != "cancelled")]
+
+    st_lower = d["Status"].str.lower().fillna("")
+
+    # Primary: Status == "in progress"
+    mask_status = st_lower == "in progress"
+
+    # Secondary: Start_Time set and not completed/cancelled
+    mask_time = pd.Series(False, index=d.index)
+    if "Start_Time" in d.columns:
+        mask_time = d["Start_Time"].apply(_is_truthy_time) & \
+                    ~st_lower.isin(["completed", "cancelled"])
+
+    return d[mask_status | mask_time]
+
+
+def get_completed_with_route(trips):
+    if trips.empty or "Start_Lat" not in trips.columns or "End_Lat" not in trips.columns:
+        return pd.DataFrame()
+    start_val = pd.to_numeric(trips["Start_Lat"], errors="coerce").fillna(0)
+    end_val = pd.to_numeric(trips["End_Lat"], errors="coerce").fillna(0)
+    return trips[
+        ((start_val != 0) | (end_val != 0)) &
+        (trips["Status"].str.lower() == "completed")
+    ]
 
 
 # ---------------------------------------------------------------------------
-# Analysis
+# Fuel / Health / Alerts Analysis
 # ---------------------------------------------------------------------------
 def fuel_efficiency(fuel):
     if fuel.empty:
@@ -1156,7 +1309,7 @@ def alerts(d, soon=30):
 
 
 # ---------------------------------------------------------------------------
-# PDF (no revenue)
+# PDF Report
 # ---------------------------------------------------------------------------
 def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df,
               driver_df, trip_df=None):
@@ -1223,7 +1376,6 @@ def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df,
         ]))
         story.extend([t, Spacer(1, 6 * mm)])
 
-    # No revenue column
     add_table("Vehicle Activity", perf_df,
               ["Plate", "Deliveries", "Km", "Fuel ETB", "Maintenance ETB", "Avg km/L"])
     if driver_df is not None and not driver_df.empty:
@@ -1247,7 +1399,7 @@ def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df,
 
 
 # ---------------------------------------------------------------------------
-# Auth
+# Auth Gate
 # ---------------------------------------------------------------------------
 def gate(d):
     if st.session_state.get("_user"):
@@ -1263,7 +1415,7 @@ def gate(d):
                 <div style="font-size:32px;">🚚</div>
                 <div>
                     <div class="brand-title">FLEET <span class="accent">COMMAND</span></div>
-                    <div class="brand-sub">Delivery Operations • Ethiopia</div>
+                    <div class="brand-sub">Furniture Delivery Operations • Ethiopia</div>
                 </div>
             </div>
         </div>
@@ -1310,11 +1462,7 @@ def gate(d):
     return False
 
 
-# ---------------------------------------------------------------------------
-# GPS helper — auto-capture on button tap
-# ---------------------------------------------------------------------------
 def get_current_location():
-    """Try to get GPS via browser. Returns (lat, lng, accuracy) or (None, None, None)."""
     if not HAS_GEOLOC:
         return None, None, None
     try:
@@ -1327,7 +1475,7 @@ def get_current_location():
 
 
 # ---------------------------------------------------------------------------
-# DRIVER PORTAL — TWO BUTTONS, SUPER SIMPLE
+# DRIVER PORTAL — Animated 2-Button Flow
 # ---------------------------------------------------------------------------
 def driver_portal(d, user):
     veh, trips, notifs = d["Vehicles"], d["Trips"], d["Notifications"]
@@ -1335,18 +1483,16 @@ def driver_portal(d, user):
     my_name = user["name"]
     my_plate = user.get("plate", "")
 
-    # Header
     st.markdown(f"""
     <div class="erp-hero">
         <div>
             <div class="erp-hero-title">Welcome, {my_name}</div>
-            <div class="erp-hero-sub">Driver Portal • Tap to Start / End</div>
+            <div class="erp-hero-sub">Driver Portal • Tap to Start / End Delivery</div>
         </div>
-        <span class="erp-pill">DRIVER</span>
+        <span class="erp-pill"><span class="live-dot"></span>DRIVER</span>
     </div>
     """, unsafe_allow_html=True)
 
-    # Vehicle info
     if my_plate and my_plate in plates:
         vrow = veh[veh["Plate"] == my_plate].iloc[0]
         odo = d["odo"].get(my_plate, vrow["Odometer"])
@@ -1356,130 +1502,138 @@ def driver_portal(d, user):
             ("Odometer", f"{odo:,.0f} km", "Current reading", ""),
         ])
 
-    # Get trip state
     in_progress = get_in_progress(trips, my_name)
     ready = get_ready_to_start(trips, my_name)
-
-    # Get current GPS (top of page)
     gps_lat, gps_lng, gps_acc = get_current_location()
 
-    # ─── MAIN TABS (super simple: 4 tabs) ───
     tab_active, tab_request, tab_fuel, tab_history = st.tabs(
         ["🚚 Active / Start", "➕ Request", "⛽ Fuel", "📋 History"])
 
-    # ══════════════════════════════════════════════════════════
-    # TAB 1: ACTIVE / START (the main one)
-    # ══════════════════════════════════════════════════════════
+    # ======================================================================
+    # TAB 1: ACTIVE / START
+    # ======================================================================
     with tab_active:
 
-        # ─── A. CURRENTLY IN PROGRESS → END TRIP BUTTON ───
+        # A. IN PROGRESS -> ANIMATED LIVE CARD + END TRIP
         if not in_progress.empty:
             for r in in_progress.itertuples():
-                # Big active card
-                started_str = eth_fmt(r.Start_Time) if pd.notna(r.Start_Time) else "?"
-                started_time = ""
+                started_str = eth_fmt(r.Start_Time) if pd.notna(r.Start_Time) else ""
                 if pd.notna(r.Start_Time):
                     try:
-                        started_time = r.Start_Time.strftime("%H:%M")
+                        started_str = r.Start_Time.strftime("%Y-%m-%d %H:%M")
                     except Exception:
-                        started_time = ""
-
+                        pass
                 task_desc = r.Cargo or r.To or "Delivery"
                 cust = getattr(r, "Customer_Name", "") or ""
                 cust_line = f"👤 {cust}" if cust else ""
 
                 st.markdown(f"""
-                <div style="background: linear-gradient(135deg, rgba(16,185,129,0.15), rgba(24,27,33,0.96));
-                            border: 2px solid rgba(16,185,129,0.55); border-radius: 16px;
-                            padding: 22px 24px; margin-bottom: 14px;">
+                <div class="delivery-card-active">
+                    <div class="radar-wrap">
+                        <div class="radar-ring"></div>
+                        <div class="radar-ring delay"></div>
+                        <div class="truck-icon">🚚</div>
+                    </div>
                     <div style="font-size: 11px; letter-spacing: 2px; text-transform: uppercase;
                                 color: {SAGE_HEX}; font-weight: 700; margin-bottom: 8px;">
-                        🟢 ON THE WAY
+                        <span class="live-dot"></span> ON THE WAY
                     </div>
                     <div style="font-size: 22px; font-weight: 700; color: {IVORY_HEX}; margin-bottom: 6px;">
                         {r.Plate} · {r.From or 'Showroom'} → {r.To or 'Customer'}
                     </div>
-                    <div style="color: {STONE_HEX}; font-size: 13px; margin-bottom: 3px;">
+                    <div style="color: {STONE_HEX}; font-size: 13px; margin-bottom: 4px;">
                         📦 {task_desc} {cust_line}
                     </div>
                     <div style="color: {STONE_HEX}; font-size: 12px;">
-                        🕐 Started {started_str} {('· ' + started_time) if started_time else ''}
+                        🕐 Started: {started_str or 'Just now'}
                     </div>
                 </div>
                 """, unsafe_allow_html=True)
 
-                # GPS status
                 if gps_lat is not None:
                     st.success(f"📍 GPS Ready: {gps_lat:.4f}, {gps_lng:.4f}")
                 else:
-                    st.warning("📍 GPS not captured — will save without location")
+                    st.warning("📍 GPS not captured yet — tap END TRIP to retry, or pin manually below")
 
-                # ═══ HUGE END TRIP BUTTON ═══
-                if st.button("⏹️  END TRIP", type="primary", use_container_width=True,
-                             key=f"end_{r.row_id}"):
-                    if gps_lat is None:
-                        # Try one more time before giving up
-                        gps_lat, gps_lng, gps_acc = get_current_location()
+                # Optional manual pin fallback if GPS missing
+                manual_end = None
+                if gps_lat is None:
+                    with st.expander("📍 Pin END location manually (if GPS unavailable)"):
+                        c1, c2 = st.columns(2)
+                        manual_end = (
+                            c1.number_input("End Latitude", value=9.0300, format="%.5f", key=f"melat_{r.row_id}"),
+                            c2.number_input("End Longitude", value=38.7400, format="%.5f", key=f"melng_{r.row_id}"),
+                        )
 
-                    end_lat = gps_lat
-                    end_lng = gps_lng
+                # HUGE END TRIP BUTTON
+                if st.button("⏹️  END TRIP & REGISTER", type="primary",
+                             use_container_width=True, key=f"end_{r.row_id}"):
+                    lat_use, lng_use, acc_use = gps_lat, gps_lng, gps_acc
+                    if lat_use is None:
+                        lat_use, lng_use, acc_use = get_current_location()
+                    if lat_use is None and manual_end is not None:
+                        lat_use, lng_use = manual_end
+
                     end_time = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-                    # Compute distance
                     straight_km = 0.0
-                    if (pd.notna(r.Start_Lat) and pd.notna(r.Start_Lng)
-                            and end_lat is not None):
-                        straight_km = haversine_km(r.Start_Lat, r.Start_Lng,
-                                                    end_lat, end_lng)
+                    s_lat = getattr(r, "Start_Lat", 0.0) or 0.0
+                    s_lng = getattr(r, "Start_Lng", 0.0) or 0.0
+                    if (s_lat != 0 or s_lng != 0) and lat_use is not None:
+                        straight_km = haversine_km(s_lat, s_lng, lat_use, lng_use)
+
+                    # Fallback distance from odometer if available
+                    vrow = veh[veh["Plate"] == r.Plate]
+                    cur_odo = float(vrow.iloc[0]["Odometer"]) if not vrow.empty else 0.0
+                    s_km = getattr(r, "Start_Km", 0.0) or 0.0
+                    odo_km = max(cur_odo - s_km, 0.0) if (cur_odo > 0 and s_km > 0 and cur_odo > s_km) else 0.0
+                    final_dist = straight_km if straight_km > 0 else odo_km
 
                     update_cells("Trips", int(r.row_id), {
-                        "End_Lat": end_lat if end_lat else "",
-                        "End_Lng": end_lng if end_lng else "",
+                        "End_Lat": round(lat_use, 6) if lat_use is not None else "",
+                        "End_Lng": round(lng_use, 6) if lng_use is not None else "",
                         "End_Time": end_time,
                         "Route_KM": round(straight_km, 1) if straight_km > 0 else "",
-                        "Distance": round(straight_km, 1) if straight_km > 0 else 0,
+                        "Distance": round(final_dist, 1) if final_dist > 0 else 0,
+                        "End_Km": cur_odo if cur_odo > 0 else "",
                         "Status": "Completed",
                     })
-                    flash(f"✅ Trip ended! Distance: {straight_km:.1f} km")
+                    flash(f"✅ Delivery Registered! Distance: {final_dist:.1f} km")
 
-                # Map preview
-                if pd.notna(r.Start_Lat) and pd.notna(r.Start_Lng):
-                    start_coords = (r.Start_Lat, r.Start_Lng)
+                # Live mini map if start coords exist
+                if pd.notna(getattr(r, "Start_Lat", 0)) and (getattr(r, "Start_Lat", 0) or 0) != 0:
+                    start_c = (float(r.Start_Lat), float(r.Start_Lng))
                     if gps_lat is not None:
-                        current = (gps_lat, gps_lng)
-                        route_map_simple(start_coords, current, height=260,
-                                        key_suffix=f"drv_active_{r.row_id}")
-                        km_now = haversine_km(start_coords[0], start_coords[1],
-                                              current[0], current[1])
+                        route_map_simple(start_c, (gps_lat, gps_lng), height=250,
+                                         key_suffix=f"drv_live_{r.row_id}")
+                        km_now = haversine_km(start_c[0], start_c[1], gps_lat, gps_lng)
                         st.caption(f"📏 Distance so far: **{km_now:.1f} km**")
 
                 st.divider()
 
-        # ─── B. READY TO START → START TRIP BUTTONS ───
+        # B. READY TO START -> ANIMATED READY CARD + START TRIP
         if not ready.empty:
             if in_progress.empty:
-                erp_section("🟢 Ready to Start",
-                            "Tap the big button to start your trip")
+                erp_section("🟢 Ready to Start", "Tap the gold button to begin delivery")
 
             for r in ready.itertuples():
                 task_desc = r.Cargo or r.To or "Delivery"
+                task_type = getattr(r, "Task_Type", "") or "Delivery"
                 cust = getattr(r, "Customer_Name", "") or ""
                 cust_line = f"👤 {cust}" if cust else ""
-                task_type = getattr(r, "Task_Type", "") or "Delivery"
 
-                # Big ready card
                 st.markdown(f"""
-                <div style="background: linear-gradient(135deg, rgba(212,175,55,0.12), rgba(24,27,33,0.96));
-                            border: 2px solid rgba(212,175,55,0.45); border-radius: 16px;
-                            padding: 22px 24px; margin-bottom: 14px;">
+                <div class="delivery-card-ready">
+                    <div class="radar-wrap">
+                        <div class="truck-icon" style="animation:none;">📋</div>
+                    </div>
                     <div style="font-size: 11px; letter-spacing: 2px; text-transform: uppercase;
                                 color: {CASHMERE_HEX}; font-weight: 700; margin-bottom: 8px;">
-                        📋 {task_type}
+                        🟡 READY TO START · {task_type}
                     </div>
                     <div style="font-size: 22px; font-weight: 700; color: {IVORY_HEX}; margin-bottom: 6px;">
                         {r.Plate} · {r.From or 'Showroom'} → {r.To or '?'}
                     </div>
-                    <div style="color: {STONE_HEX}; font-size: 13px; margin-bottom: 3px;">
+                    <div style="color: {STONE_HEX}; font-size: 13px; margin-bottom: 4px;">
                         📦 {task_desc} {cust_line}
                     </div>
                     <div style="color: {STONE_HEX}; font-size: 12px;">
@@ -1488,46 +1642,53 @@ def driver_portal(d, user):
                 </div>
                 """, unsafe_allow_html=True)
 
-                # GPS status
                 if gps_lat is not None:
                     st.success(f"📍 GPS Ready: {gps_lat:.4f}, {gps_lng:.4f}")
                 else:
-                    st.info("📍 Tap START below — app will try GPS again")
+                    st.info("📍 Tap START TRIP — GPS will try automatically. You can also pin manually below.")
 
-                # ═══ HUGE START TRIP BUTTON ═══
-                if st.button("▶️  START TRIP", type="primary",
+                manual_start = None
+                if gps_lat is None:
+                    with st.expander("📍 Pin START location manually (optional)"):
+                        c1, c2 = st.columns(2)
+                        manual_start = (
+                            c1.number_input("Start Latitude", value=9.0300, format="%.5f", key=f"mslat_{r.row_id}"),
+                            c2.number_input("Start Longitude", value=38.7400, format="%.5f", key=f"mslng_{r.row_id}"),
+                        )
+
+                # HUGE START TRIP BUTTON
+                if st.button("▶️  START TRIP NOW", type="primary",
                              use_container_width=True, key=f"start_{r.row_id}"):
-                    if gps_lat is None:
-                        gps_lat, gps_lng, gps_acc = get_current_location()
+                    lat_use, lng_use, acc_use = gps_lat, gps_lng, gps_acc
+                    if lat_use is None:
+                        lat_use, lng_use, acc_use = get_current_location()
+                    if lat_use is None and manual_start is not None:
+                        lat_use, lng_use = manual_start
 
-                    start_lat = gps_lat
-                    start_lng = gps_lng
                     start_time = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
                     vrow = veh[veh["Plate"] == r.Plate]
                     start_km = float(vrow.iloc[0]["Odometer"]) if not vrow.empty else 0.0
 
                     update_cells("Trips", int(r.row_id), {
-                        "Start_Lat": start_lat if start_lat else "",
-                        "Start_Lng": start_lng if start_lng else "",
+                        "Start_Lat": round(lat_use, 6) if lat_use is not None else "",
+                        "Start_Lng": round(lng_use, 6) if lng_use is not None else "",
                         "Start_Time": start_time,
                         "Start_Km": start_km,
                         "Status": "In Progress",
                     })
-                    flash(f"🚀 Trip started! Drive safely.")
+                    flash("🚀 Trip Started! Drive safely.")
 
-        # ─── C. NOTHING TO DO ───
+        # C. EMPTY STATE
         if in_progress.empty and ready.empty:
             erp_alert_html([("good", "No active deliveries",
-                            "When the manager assigns a task, it will appear here.")])
+                            "When your manager assigns a task, it will appear here immediately.")])
 
-    # ══════════════════════════════════════════════════════════
-    # TAB 2: REQUEST (driver asks manager)
-    # ══════════════════════════════════════════════════════════
+    # ======================================================================
+    # TAB 2: REQUEST
+    # ======================================================================
     with tab_request:
-        erp_section("➕ Request a Task",
-                    "Manager will approve, then you can start")
-
+        erp_section("➕ Request a Delivery / Pickup",
+                    "Manager approves → then START button appears")
         if not plates:
             st.warning("Ask your manager to add vehicles first.")
         else:
@@ -1536,16 +1697,17 @@ def driver_portal(d, user):
                                      index=plates.index(my_plate) if my_plate in plates else 0)
                 task_type = st.selectbox("Type of task", TASK_TYPES)
                 date = eth_date_input("Date", key="mob_req_date")
-                to = st.text_input("Where to go? *", placeholder="e.g. Customer house, Bole")
-                cargo = st.text_input("What to deliver / do?", placeholder="e.g. 3-seater sofa")
+                to = st.text_input("Where to go? *", placeholder="e.g. Bole, Addis Ababa")
+                cargo = st.text_input("What to deliver / pickup? *", placeholder="e.g. 3-seater sofa")
                 cust_name = st.text_input("Customer name (optional)")
                 cust_phone = st.text_input("Customer phone (optional)")
 
                 if st.form_submit_button("📤 Send Request", type="primary",
                                          use_container_width=True):
-                    if not to:
-                        st.error("Where to go? required.")
+                    if not to or not cargo:
+                        st.error("Where to go and What to deliver are required.")
                     else:
+                        # 26 columns exactly
                         write_row("Trips", [
                             date, plate, my_name, "Showroom", to,
                             "", "", 0, cargo, 0, "Requested", my_name,
@@ -1553,22 +1715,25 @@ def driver_portal(d, user):
                             "", "", "", "", "", "", "",
                             task_type, cust_name, cust_phone, "",
                         ])
+                        notify("Manager", "New Driver Request",
+                               f"{my_name} requested: {cargo} → {to}", "info")
                         flash(f"Request sent: {to}")
 
-        # My pending requests
-        my_pending = (trips[trips["Driver"].str.lower() == my_name.lower()] if not trips.empty else pd.DataFrame())
-        if not my_pending.empty:
-            my_pending = my_pending[my_pending["Approval_Status"].str.lower() == "pending"]
+        # Pending requests list
+        my_all = (trips[trips["Driver"].str.lower() == my_name.lower()]
+                  if not trips.empty else pd.DataFrame())
+        my_pending = (my_all[my_all["Approval_Status"].str.lower() == "pending"]
+                      if not my_all.empty else pd.DataFrame())
         if not my_pending.empty:
             erp_section("⏳ My Pending Requests")
             for r in my_pending.itertuples():
                 with st.container(border=True):
                     st.markdown(f"**{r.To}** · {eth_fmt(r.Date)}")
-                    st.caption(f"📦 {r.Cargo or '–'} · Waiting for approval")
+                    st.caption(f"📦 {r.Cargo or '–'} · Waiting for manager approval")
 
-    # ══════════════════════════════════════════════════════════
+    # ======================================================================
     # TAB 3: FUEL
-    # ══════════════════════════════════════════════════════════
+    # ======================================================================
     with tab_fuel:
         erp_section("⛽ Log Fuel Fill-Up")
         if not plates:
@@ -1601,9 +1766,9 @@ def driver_portal(d, user):
                                          {"Odometer": odo})
                         flash(f"Saved: {liters:g} L ({etb(liters * price)})")
 
-    # ══════════════════════════════════════════════════════════
+    # ======================================================================
     # TAB 4: HISTORY
-    # ══════════════════════════════════════════════════════════
+    # ======================================================================
     with tab_history:
         erp_section("📋 My Recent Deliveries")
         my_trips = (trips[trips["Driver"].str.lower() == my_name.lower()]
@@ -1615,26 +1780,25 @@ def driver_portal(d, user):
                 st_str = str(r.Status or "").lower()
                 ap = str(r.Approval_Status or "").lower()
                 if st_str == "completed":
-                    icon = "✅"
+                    icon, color = "✅", SAGE_HEX
                 elif st_str == "in progress":
-                    icon = "🟢"
+                    icon, color = "🟢", CASHMERE_HEX
                 elif ap == "rejected":
-                    icon = "❌"
+                    icon, color = "❌", RED_HEX
                 else:
-                    icon = "⏳"
+                    icon, color = "⏳", STONE_HEX
 
                 date_str = eth_fmt(r.Date) if pd.notna(r.Date) else ""
                 km_note = f" · {r.Distance:,.0f} km" if pd.notna(r.Distance) and r.Distance > 0 else ""
                 st.markdown(
-                    f'<div class="erp-alert" style="border-left-color: '
-                    f'{SAGE_HEX if st_str == "completed" else CASHMERE_HEX if st_str == "in progress" else STONE_HEX};">'
+                    f'<div class="erp-alert" style="border-left-color:{color};">'
                     f'<div><b>{icon} {r.Plate} · {r.From} → {r.To}</b>'
                     f'<br><span>{date_str}{km_note} · {r.Cargo or "Delivery"}</span>'
                     f'</div></div>',
                     unsafe_allow_html=True,
                 )
 
-    # Notifications (compact)
+    # Notifications
     my_notifs = (notifs[notifs["To_User"].str.lower() == my_name.lower()]
                  if not notifs.empty else pd.DataFrame())
     unread = (my_notifs[my_notifs["Read_Status"].str.lower() == "unread"]
@@ -1642,20 +1806,20 @@ def driver_portal(d, user):
     if not unread.empty:
         st.divider()
         erp_section("🔔 Notifications")
-        for r in unread.head(3).itertuples():
+        for r in unread.head(5).itertuples():
             st.markdown(
                 f'<div class="erp-alert warn">'
-                f'<div><b>{r.Title}</b><br>'
+                f'<div><b>🔔 {r.Title}</b><br>'
                 f'<span>{r.Message}</span></div></div>',
                 unsafe_allow_html=True)
         if st.button("Mark all as read", use_container_width=True):
             for r in unread.itertuples():
                 update_cells("Notifications", int(r.row_id), {"Read_Status": "Read"})
-            flash("Cleared.")
+            flash("Notifications cleared.")
 
 
 # ---------------------------------------------------------------------------
-# MANAGER: Dashboard (no revenue)
+# MANAGER: Dashboard
 # ---------------------------------------------------------------------------
 def page_dashboard(d, start, end):
     veh, fuel, mnt, trips = d["Vehicles"], d["Fuel_Log"], d["Maintenance"], d["Trips"]
@@ -1663,7 +1827,7 @@ def page_dashboard(d, start, end):
     m = in_period(mnt, "Date", start, end)
     t = in_period(trips, "Date", start, end)
     completed_t = (t[t["Status"].str.lower() == "completed"]
-                   if not t.empty else t)
+                   if not t.empty else pd.DataFrame())
 
     fuel_cost = f["Total"].sum()
     maint_cost = m["Cost"].sum()
@@ -1676,13 +1840,12 @@ def page_dashboard(d, start, end):
     in_progress = get_in_progress(trips)
     completed_count = len(completed_t)
 
-    # Main KPIs (no revenue!)
     k = st.columns(5)
     k[0].metric("Active Fleet",
                 int((veh["Status"].str.lower() != "inactive").sum())
                 if not veh.empty else 0)
-    k[1].metric("Deliveries", completed_count,
-                f"{len(in_progress)} in progress")
+    k[1].metric("Deliveries Done", completed_count,
+                f"{len(in_progress)} live now")
     k[2].metric("Total Distance", f"{km:,.0f} km")
     k[3].metric("Fuel Spend", etb(fuel_cost), f"{f['Liters'].sum():,.0f} L")
     k[4].metric("Maintenance", etb(maint_cost), f"{len(m)} logs")
@@ -1696,7 +1859,6 @@ def page_dashboard(d, start, end):
                  "on the road" if len(in_progress) else "none")
     k2[3].metric("Fuel Flags", len(anoms))
 
-    # Fleet health
     erp_section("Fleet Health", "Vehicle scores out of 100")
     if not veh.empty:
         today = dt.date.today()
@@ -1710,7 +1872,6 @@ def page_dashboard(d, start, end):
                           reason_html, tone))
         erp_kpi_html(items)
 
-    # Alerts
     erp_section("Action Center", "Live alerts across fleet")
     a = alerts(d)
     if a.empty:
@@ -1723,31 +1884,34 @@ def page_dashboard(d, start, end):
             items.append((tone, f"{r.Who} — {r.Item}", r.Detail))
         erp_alert_html(items)
 
-    # Active deliveries on map
-    if not in_progress.empty and HAS_FOLIUM:
-        erp_section("🚚 Active Deliveries", "Live vehicle locations")
+    # Active deliveries animated list
+    if not in_progress.empty:
+        erp_section("🚚 Active Deliveries", "On the road right now")
         for r in in_progress.itertuples():
             with st.container(border=True):
-                st.markdown(f"**{r.Plate}** · {r.From or 'Showroom'} → "
-                            f"{r.To or '?'} · Driver: **{r.Driver}**")
+                st.markdown(
+                    f'<div style="display:flex;justify-content:space-between;align-items:center;">'
+                    f'<div><span class="live-dot"></span><b>{r.Plate}</b> · '
+                    f'{r.From or "Showroom"} → {r.To or "?"} · Driver: {r.Driver}</div>'
+                    f'<span class="erp-pill">LIVE</span></div>',
+                    unsafe_allow_html=True)
                 started = eth_fmt(r.Start_Time) if pd.notna(r.Start_Time) else "?"
-                st.caption(f"Started: {started} · "
-                           f"📦 {r.Cargo or 'Delivery'}")
-                if pd.notna(r.Start_Lat) and pd.notna(r.Start_Lng):
-                    m = folium.Map(location=[r.Start_Lat, r.Start_Lng],
-                                   zoom_start=11, height=260)
-                    folium.Marker(
-                        [r.Start_Lat, r.Start_Lng],
-                        popup=f"🚚 {r.Plate} started here",
-                        icon=folium.Icon(color="green", icon="play"),
-                    ).add_to(m)
-                    try:
-                        st_folium(m, use_container_width=True, height=260,
-                                  key=f"live_{r.row_id}")
-                    except Exception:
-                        pass
+                st.caption(f"🕐 Started: {started} · 📦 {r.Cargo or 'Delivery'}")
+                if pd.notna(getattr(r, "Start_Lat", 0)) and (getattr(r, "Start_Lat", 0) or 0) != 0:
+                    if HAS_FOLIUM:
+                        m_map = folium.Map(location=[r.Start_Lat, r.Start_Lng],
+                                           zoom_start=11, height=240)
+                        folium.Marker(
+                            [r.Start_Lat, r.Start_Lng],
+                            popup=f"🚚 {r.Plate}",
+                            icon=folium.Icon(color="green", icon="play"),
+                        ).add_to(m_map)
+                        try:
+                            st_folium(m_map, use_container_width=True, height=240,
+                                      key=f"live_{r.row_id}")
+                        except Exception:
+                            pass
 
-    # Charts (no revenue)
     if HAS_PX:
         erp_section("Analytics")
         c1, c2 = st.columns(2)
@@ -1781,7 +1945,7 @@ def page_dashboard(d, start, end):
                 ).size().reset_index(name="count")
                 by_m.columns = ["Month", "Deliveries"]
                 fig = px.bar(by_m, x="Month", y="Deliveries",
-                            color_discrete_sequence=["#D4AF37"])
+                             color_discrete_sequence=["#D4AF37"])
                 fig.update_layout(
                     template="plotly_dark",
                     paper_bgcolor=CARD_BLACK, plot_bgcolor=CARD_BLACK,
@@ -1794,7 +1958,7 @@ def page_dashboard(d, start, end):
 
 
 # ---------------------------------------------------------------------------
-# MANAGER: Deliveries (replaces Trips)
+# MANAGER: Deliveries
 # ---------------------------------------------------------------------------
 def page_deliveries(d):
     veh, drv, trips = d["Vehicles"], d["Drivers"], d["Trips"]
@@ -1806,10 +1970,10 @@ def page_deliveries(d):
     tab_create, tab_pending, tab_active, tab_history = st.tabs(
         ["📋 Create Task", "⏳ Pending Approval", "🚚 Active", "📚 History"])
 
-    # ═══════ CREATE TASK ═══════
+    # CREATE TASK
     with tab_create:
         erp_section("📋 Create Delivery Task",
-                    "Assign directly to a driver — no approval needed")
+                    "Assign directly — driver's START button appears immediately")
         with st.form("create_task", clear_on_submit=True):
             c1, c2 = st.columns(2)
             with c1:
@@ -1817,19 +1981,16 @@ def page_deliveries(d):
             with c2:
                 plate = st.selectbox("Vehicle", plates)
             c3, c4 = st.columns(2)
-            driver = c3.selectbox("Driver",
-                                   [""] + drv["Driver_Name"].tolist())
+            driver = c3.selectbox("Driver *", [""] + drv["Driver_Name"].tolist())
             task_type = c4.selectbox("Task Type", TASK_TYPES)
             c5, c6 = st.columns(2)
-            frm = c5.text_input("From", value="Showroom",
-                                placeholder="Showroom / Warehouse")
-            to = c6.text_input("To *", placeholder="Customer address")
+            frm = c5.text_input("From", value="Showroom")
+            to = c6.text_input("To *", placeholder="Workshop / Customer / Warehouse")
             c7, c8 = st.columns(2)
-            cargo = c7.text_input("What to deliver *",
-                                   placeholder="e.g. 3-seater sofa")
+            cargo = c7.text_input("Cargo / Task *", placeholder="e.g. SOFA")
             cust_name = c8.text_input("Customer name")
             cust_phone = st.text_input("Customer phone")
-            notes = st.text_input("Notes (optional)")
+            notes = st.text_input("Notes")
 
             if st.form_submit_button("📤 Assign to Driver", type="primary"):
                 if not to or not cargo:
@@ -1837,6 +1998,7 @@ def page_deliveries(d):
                 elif not driver:
                     st.error("Pick a driver.")
                 else:
+                    # 26 columns
                     write_row("Trips", [
                         date, plate, driver, frm, to,
                         "", "", 0, cargo, 0, "Assigned", "Manager",
@@ -1845,36 +2007,35 @@ def page_deliveries(d):
                         task_type, cust_name, cust_phone, notes,
                     ])
                     notify(driver, "New Delivery Task",
-                           f"{task_type}: {to} — {cargo}", "info")
+                           f"{task_type}: {frm} → {to} — {cargo}", "info")
                     flash(f"✅ Task assigned to {driver}")
 
-    # ═══════ PENDING APPROVAL ═══════
+    # PENDING APPROVAL
     with tab_pending:
         pending = (trips[trips["Approval_Status"].str.lower() == "pending"]
                    if not trips.empty else pd.DataFrame())
         if pending.empty:
-            erp_alert_html([("good", "All caught up",
-                            "No pending driver requests.")])
+            erp_alert_html([("good", "All caught up", "No pending driver requests.")])
         else:
             for r in pending.itertuples():
                 with st.container(border=True):
                     task_type = getattr(r, "Task_Type", "") or "Request"
-                    st.markdown(f"**{r.Plate}** · {r.From or '?'} → "
-                                f"**{r.To or '?'}** · "
-                                f"<span style='color:{CASHMERE_HEX};'>{task_type}</span>",
-                                unsafe_allow_html=True)
+                    st.markdown(
+                        f"**{r.Plate}** · {r.From or '?'} → **{r.To or '?'}** · "
+                        f"<span style='color:{CASHMERE_HEX};'>{task_type}</span>",
+                        unsafe_allow_html=True)
                     st.caption(f"Driver: {r.Driver} · Date: {eth_fmt(r.Date)} · "
                                f"📦 {r.Cargo or '–'}")
-                    c1, c2, c3 = st.columns([3, 1, 1])
+                    c1, c2 = st.columns(2)
                     if c1.button("✅ Approve", key=f"ok_{r.row_id}",
                                  type="primary", use_container_width=True):
                         update_cells("Trips", int(r.row_id), {
                             "Approval_Status": "Approved",
+                            "Status": "Assigned",
                             "Approved_By": "Manager",
                         })
                         notify(r.Driver, "Request Approved",
-                               f"Your trip to {r.To} is approved. Tap START when ready.",
-                               "success")
+                               f"Your trip to {r.To} is approved. Tap START TRIP.", "success")
                         flash(f"Approved {r.To}")
                     if c2.button("❌ Reject", key=f"no_{r.row_id}",
                                  use_container_width=True):
@@ -1887,48 +2048,33 @@ def page_deliveries(d):
                                f"Your trip to {r.To} was rejected.", "warning")
                         flash(f"Rejected {r.To}")
 
-    # ═══════ ACTIVE ═══════
+    # ACTIVE
     with tab_active:
         active = get_in_progress(trips)
         if active.empty:
             erp_alert_html([("good", "No active deliveries",
                             "All drivers are idle or finished.")])
         else:
-            erp_section(f"🚚 {len(active)} Active Deliveries",
-                        "On the road right now")
+            erp_section(f"🚚 {len(active)} Active Deliveries", "On the road now")
             for r in active.itertuples():
                 with st.container(border=True):
-                    st.markdown(f"**{r.Plate}** · {r.From or 'Showroom'} → "
-                                f"**{r.To or '?'}** · Driver: **{r.Driver}**")
+                    st.markdown(
+                        f'<span class="live-dot"></span>**{r.Plate}** · '
+                        f'{r.From or "Showroom"} → **{r.To or "?"}** · Driver: **{r.Driver}**',
+                        unsafe_allow_html=True)
                     started = eth_fmt(r.Start_Time) if pd.notna(r.Start_Time) else "?"
-                    st.caption(f"🕐 Started: {started} · "
-                               f"📦 {r.Cargo or 'Delivery'}")
+                    st.caption(f"🕐 Started: {started} · 📦 {r.Cargo or 'Delivery'}")
 
-                    # Distance so far
-                    if pd.notna(r.Start_Lat) and pd.notna(r.Start_Lng):
-                        # If end not known, compute from last waypoint or show start
+                    if pd.notna(getattr(r, "Start_Lat", 0)) and (getattr(r, "Start_Lat", 0) or 0) != 0:
                         st.caption(f"📍 Start: {r.Start_Lat:.4f}, {r.Start_Lng:.4f}")
-
-                        # Show map
-                        wp_df = pd.DataFrame()
-                        if "Trip_Waypoints" in d and not d["Trip_Waypoints"].empty:
-                            try:
-                                wp_df = d["Trip_Waypoints"][
-                                    pd.to_numeric(d["Trip_Waypoints"]["Trip_ID"],
-                                                  errors="coerce") == int(r.row_id)]
-                            except Exception:
-                                pass
-
                         trip_trail_map(
                             start=(r.Start_Lat, r.Start_Lng),
                             end=None,
-                            waypoints_df=wp_df,
-                            height=300,
+                            height=280,
                             key_suffix=f"mgr_active_{r.row_id}",
                         )
 
-                    # Force complete
-                    with st.expander("⚠️ Force end (if driver forgot)"):
+                    with st.expander("⚠️ Force End (if driver forgot)"):
                         if st.button("⏹️ Force Complete",
                                      key=f"force_{r.row_id}",
                                      use_container_width=True):
@@ -1939,7 +2085,7 @@ def page_deliveries(d):
                             })
                             flash(f"Force-closed {r.Plate}")
 
-    # ═══════ HISTORY ═══════
+    # HISTORY
     with tab_history:
         if trips.empty:
             st.info("No deliveries yet.")
@@ -1961,18 +2107,19 @@ def page_deliveries(d):
                         </div>
                     </div>
                     """, unsafe_allow_html=True)
-                    if pd.notna(r.Start_Lat) and pd.notna(r.End_Lat):
+                    if (pd.notna(getattr(r, "Start_Lat", 0)) and (r.Start_Lat or 0) != 0
+                            and pd.notna(getattr(r, "End_Lat", 0)) and (r.End_Lat or 0) != 0):
                         with st.expander(f"🗺️ View route ({km:.0f} km)"):
                             route_map_simple(
                                 (r.Start_Lat, r.Start_Lng),
                                 (r.End_Lat, r.End_Lng),
-                                height=300,
+                                height=280,
                                 key_suffix=f"hist_{r.row_id}",
                             )
 
 
 # ---------------------------------------------------------------------------
-# MANAGER: Fuel
+# MANAGER: Fuel / Maintenance / Tyres / Parts / Expenses / Vehicles / Drivers / Reports
 # ---------------------------------------------------------------------------
 def page_fuel(d):
     veh, drv, fuel = d["Vehicles"], d["Drivers"], d["Fuel_Log"]
@@ -1980,7 +2127,6 @@ def page_fuel(d):
     if not plates:
         st.info("Add a vehicle first.")
         return
-
     erp_section("⛽ Log Fuel Fill-Up")
     with st.form("fuel_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
@@ -2020,8 +2166,7 @@ def page_fuel(d):
                         "All fuel transactions within expected ranges.")])
     else:
         adf = anoms.copy()
-        adf["Date"] = adf["Date"].apply(
-            lambda x: eth_fmt(x) if pd.notna(x) else "")
+        adf["Date"] = adf["Date"].apply(lambda x: eth_fmt(x) if pd.notna(x) else "")
         st.dataframe(adf, hide_index=True, use_container_width=True)
 
     erp_section("Fuel History")
@@ -2032,26 +2177,15 @@ def page_fuel(d):
     eff["Date_EC"] = eff["Date"].apply(eth_fmt)
     cols = ["Date_EC", "Plate", "Driver", "Liters", "Price_Per_L",
             "Total", "Odometer", "Km", "KmPerL", "Station", "Full_Tank"]
-    st.dataframe(
-        eff[cols].style.format({
-            "Liters": "{:,.1f}", "Price_Per_L": "{:,.2f}",
-            "Total": "{:,.0f}", "Odometer": "{:,.0f}",
-            "Km": "{:,.0f}", "KmPerL": "{:.2f}",
-        }, na_rep="–"),
-        hide_index=True, use_container_width=True,
-    )
+    st.dataframe(eff[cols], hide_index=True, use_container_width=True)
 
 
-# ---------------------------------------------------------------------------
-# MANAGER: Maintenance
-# ---------------------------------------------------------------------------
 def page_maintenance(d):
     veh, mnt = d["Vehicles"], d["Maintenance"]
     plates = veh["Plate"].tolist()
     if not plates:
         st.info("Add a vehicle first.")
         return
-
     erp_section("🔧 Add Maintenance / Repair")
     with st.form("mnt_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
@@ -2065,7 +2199,6 @@ def page_maintenance(d):
         odo = c5.number_input("Odometer (km)", min_value=0.0, step=1.0, format="%.0f",
                               value=float(d["odo"].get(plates[0], 0)))
         vendor = c6.text_input("Garage")
-        st.markdown("**Next service** (optional)")
         c7, c8 = st.columns(2)
         nxt_km = c7.number_input("Next at (km)", min_value=0.0, step=500.0, format="%.0f")
         use_date = c8.checkbox("Set next service date")
@@ -2088,30 +2221,22 @@ def page_maintenance(d):
                     ch["Next_Service_Date"] = nxt_date
                 update_cells("Vehicles", int(p.iloc[0]["row_id"]), ch)
             flash(f"Saved: {mtype} for {plate}")
-
     erp_section("Maintenance History")
     if mnt.empty:
         st.info("No maintenance records yet.")
         return
     h = mnt.sort_values("Date", ascending=False).copy()
     h["Date_EC"] = h["Date"].apply(eth_fmt)
-    cols = ["Date_EC", "Plate", "Type", "Description", "Cost", "Odometer", "Vendor"]
-    st.dataframe(
-        h[cols].style.format({"Cost": "{:,.0f}", "Odometer": "{:,.0f}"}, na_rep="–"),
-        hide_index=True, use_container_width=True,
-    )
+    st.dataframe(h[["Date_EC", "Plate", "Type", "Description", "Cost", "Odometer", "Vendor"]],
+                 hide_index=True, use_container_width=True)
 
 
-# ---------------------------------------------------------------------------
-# MANAGER: Tyres
-# ---------------------------------------------------------------------------
 def page_tyres(d):
     veh, tyres = d["Vehicles"], d["Tyres"]
     plates = veh["Plate"].tolist()
     if not plates:
         st.info("Add a vehicle first.")
         return
-
     erp_section("🛞 Add / Update Tyre")
     with st.form("tyre_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
@@ -2138,7 +2263,6 @@ def page_tyres(d):
             write_row("Tyres", [plate, pos, serial, brand, size, inst_date,
                                 inst_km, tread, status, cost, notes])
             flash(f"Saved tyre at {pos} for {plate}")
-
     erp_section("Tyre Register")
     if tyres.empty:
         st.info("No tyres recorded yet.")
@@ -2146,27 +2270,15 @@ def page_tyres(d):
     view = tyres.copy()
     view["Current_Km"] = view["Plate"].map(lambda p: d["odo"].get(p, 0.0))
     view["Km_Run"] = (view["Current_Km"] - view["Installed_Km"]).clip(lower=0)
-    cols = ["Plate", "Position", "Serial_No", "Brand_Model", "Size",
-            "Installed_Km", "Km_Run", "Tread_Depth_mm", "Status", "Cost"]
-    st.dataframe(
-        view[cols].style.format({
-            "Installed_Km": "{:,.0f}", "Km_Run": "{:,.0f}",
-            "Tread_Depth_mm": "{:.1f}", "Cost": "{:,.0f}",
-        }, na_rep="–"),
-        hide_index=True, use_container_width=True,
-    )
+    st.dataframe(view[["Plate", "Position", "Serial_No", "Brand_Model", "Size",
+                       "Installed_Km", "Km_Run", "Tread_Depth_mm", "Status", "Cost"]],
+                 hide_index=True, use_container_width=True)
 
 
-# ---------------------------------------------------------------------------
-# MANAGER: Spare Parts
-# ---------------------------------------------------------------------------
 def page_parts(d):
     parts, usage, veh = d["Spare_Parts"], d["Parts_Usage"], d["Vehicles"]
     plates = veh["Plate"].tolist()
-
-    tab_stock, tab_issue, tab_hist = st.tabs(
-        ["📦 Stock", "➖ Issue Part", "📋 Usage"])
-
+    tab_stock, tab_issue, tab_hist = st.tabs(["📦 Stock", "➖ Issue Part", "📋 Usage"])
     with tab_stock:
         with st.form("part_form", clear_on_submit=True):
             c1, c2, c3 = st.columns(3)
@@ -2203,26 +2315,17 @@ def page_parts(d):
                             cost, loc, sup, dt.date.today(),
                         ])
                         flash(f"Added {name}")
-
         if not parts.empty:
             sp = parts.copy()
             sp["Stock_Value"] = sp["Qty_On_Hand"] * sp["Unit_Cost"]
             sp["Alert"] = sp.apply(
                 lambda r: "OUT" if r["Qty_On_Hand"] <= 0
-                else ("LOW" if r["Qty_On_Hand"] <= r["Min_Qty"] else "OK"),
-                axis=1)
-            erp_kpi_html([
-                ("Total Stock Value", etb(sp["Stock_Value"].sum()),
-                 f"{len(sp)} SKUs tracked", ""),
-            ])
-            st.dataframe(
-                sp[["Part_Code", "Part_Name", "Category", "Qty_On_Hand",
-                    "Min_Qty", "Unit", "Unit_Cost", "Stock_Value", "Alert"]]
-                .style.format({"Unit_Cost": "{:,.0f}", "Stock_Value": "{:,.0f}"},
-                              na_rep="–"),
-                hide_index=True, use_container_width=True,
-            )
-
+                else ("LOW" if r["Qty_On_Hand"] <= r["Min_Qty"] else "OK"), axis=1)
+            erp_kpi_html([("Total Stock Value", etb(sp["Stock_Value"].sum()),
+                           f"{len(sp)} SKUs tracked", "")])
+            st.dataframe(sp[["Part_Code", "Part_Name", "Category", "Qty_On_Hand",
+                             "Min_Qty", "Unit", "Unit_Cost", "Stock_Value", "Alert"]],
+                         hide_index=True, use_container_width=True)
     with tab_issue:
         if parts.empty:
             st.info("Add spare parts first.")
@@ -2250,7 +2353,6 @@ def page_parts(d):
                             "Last_Updated": dt.date.today(),
                         })
                         flash(f"Issued {qty:g} {row['Part_Name']}")
-
     with tab_hist:
         if usage.empty:
             st.info("No usage records yet.")
@@ -2259,9 +2361,6 @@ def page_parts(d):
                          hide_index=True, use_container_width=True)
 
 
-# ---------------------------------------------------------------------------
-# MANAGER: Expenses
-# ---------------------------------------------------------------------------
 def page_expenses(d):
     exp = d.get("Expenses", pd.DataFrame())
     if exp.empty:
@@ -2277,11 +2376,9 @@ def page_expenses(d):
                 st.markdown(f"**{r.Description}** — {etb(r.Amount)} "
                             f"<span style='color:{CASHMERE_HEX};'>PENDING</span>",
                             unsafe_allow_html=True)
-                st.caption(f"Driver: {r.Driver} · {r.Category} · "
-                           f"Date: {eth_fmt(r.Date)}")
+                st.caption(f"Driver: {r.Driver} · {r.Category} · Date: {eth_fmt(r.Date)}")
                 c1, c2, c3 = st.columns([2, 2, 1])
-                approver = c1.text_input("Approved by", value="Manager",
-                                          key=f"ex_ab_{r.row_id}")
+                approver = c1.text_input("Approved by", value="Manager", key=f"ex_ab_{r.row_id}")
                 note = c2.text_input("Note", key=f"ex_an_{r.row_id}")
                 if c3.button("✅ Approve", key=f"ex_ok_{r.row_id}", type="primary",
                              use_container_width=True):
@@ -2289,8 +2386,7 @@ def page_expenses(d):
                         "Status": "Approved", "Approved_By": approver, "Notes": note,
                     })
                     notify(r.Driver, "Expense Approved",
-                           f"Your claim {r.Description} ({etb(r.Amount)}) approved.",
-                           "success")
+                           f"Your claim {r.Description} ({etb(r.Amount)}) approved.", "success")
                     flash(f"Approved {r.Description}")
     erp_section("All Expenses")
     h = exp.sort_values("Date", ascending=False).copy()
@@ -2300,12 +2396,8 @@ def page_expenses(d):
                  hide_index=True, use_container_width=True)
 
 
-# ---------------------------------------------------------------------------
-# MANAGER: Vehicles
-# ---------------------------------------------------------------------------
 def page_vehicles(d):
     veh = d["Vehicles"]
-
     erp_section("🚛 Add Vehicle")
     with st.form("veh_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
@@ -2328,8 +2420,7 @@ def page_vehicles(d):
             insp = eth_date_input("Inspection expiry",
                                    default=dt.date.today() + dt.timedelta(days=365),
                                    key="veh_insp")
-        nxt = st.number_input("Next service at (km)", min_value=0.0,
-                              step=500.0, format="%.0f")
+        nxt = st.number_input("Next service at (km)", min_value=0.0, step=500.0, format="%.0f")
         if st.form_submit_button("💾 Save vehicle", type="primary"):
             if not plate:
                 st.error("Plate number required.")
@@ -2341,7 +2432,6 @@ def page_vehicles(d):
                     tank, exp_kmpl, ins, insp, nxt or "", "", "",
                 ])
                 flash(f"Vehicle {plate} added")
-
     erp_section("Fleet List")
     if veh.empty:
         st.info("No vehicles yet.")
@@ -2350,26 +2440,15 @@ def page_vehicles(d):
     v["Current_Odo"] = v["Plate"].map(lambda p: d["odo"].get(p, 0.0))
     v["Ins_EC"] = v["Insurance_Expiry"].apply(eth_fmt)
     v["Insp_EC"] = v["Inspection_Expiry"].apply(eth_fmt)
-    cols = ["Plate", "Type", "Make_Model", "Year", "Status",
-            "Current_Odo", "Tank_Capacity_L", "Expected_KmPerL",
-            "Ins_EC", "Insp_EC", "Next_Service_Km"]
-    st.dataframe(
-        v[cols].style.format({
-            "Current_Odo": "{:,.0f}", "Next_Service_Km": "{:,.0f}",
-            "Year": "{:.0f}", "Tank_Capacity_L": "{:,.0f}",
-            "Expected_KmPerL": "{:.1f}",
-        }, na_rep="–"),
-        hide_index=True, use_container_width=True,
-    )
+    st.dataframe(v[["Plate", "Type", "Make_Model", "Year", "Status",
+                    "Current_Odo", "Tank_Capacity_L", "Expected_KmPerL",
+                    "Ins_EC", "Insp_EC", "Next_Service_Km"]],
+                 hide_index=True, use_container_width=True)
 
 
-# ---------------------------------------------------------------------------
-# MANAGER: Drivers
-# ---------------------------------------------------------------------------
 def page_drivers(d):
     drv = d["Drivers"]
     plates = [""] + d["Vehicles"]["Plate"].tolist()
-
     erp_section("🧑‍✈️ Add Driver")
     with st.form("drv_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
@@ -2390,14 +2469,12 @@ def page_drivers(d):
         if st.form_submit_button("💾 Save driver", type="primary"):
             if not name or not username or not pin:
                 st.error("Name, username, PIN required.")
-            elif not drv.empty and drv["Username"].str.lower().eq(
-                    username.lower()).any():
+            elif not drv.empty and drv["Username"].str.lower().eq(username.lower()).any():
                 st.error("Username already exists.")
             else:
                 write_row("Drivers", [name, phone, lic, exp, status, plate,
                                        username, pin, role])
                 flash(f"Added {role}: {name}")
-
     erp_section("All Users")
     if drv.empty:
         st.info("No drivers yet.")
@@ -2405,14 +2482,11 @@ def page_drivers(d):
     dd = drv.copy()
     dd["Licence_EC"] = dd["License_Expiry"].apply(eth_fmt)
     dd["PIN"] = "••••"
-    cols = ["Driver_Name", "Username", "Role", "Phone", "Licence_EC",
-            "Status", "Assigned_Plate"]
-    st.dataframe(dd[cols], hide_index=True, use_container_width=True)
+    st.dataframe(dd[["Driver_Name", "Username", "Role", "Phone", "Licence_EC",
+                     "Status", "Assigned_Plate"]],
+                 hide_index=True, use_container_width=True)
 
 
-# ---------------------------------------------------------------------------
-# MANAGER: Reports (no revenue)
-# ---------------------------------------------------------------------------
 def page_reports(d, start, end, period_label):
     fuel, mnt, trips = d["Fuel_Log"], d["Maintenance"], d["Trips"]
     f = in_period(fuel, "Date", start, end)
@@ -2428,8 +2502,7 @@ def page_reports(d, start, end, period_label):
     for p in plates:
         fc = f.loc[f["Plate"] == p, "Total"].sum()
         mc = m.loc[m["Plate"] == p, "Cost"].sum()
-        tp = (t[(t["Plate"] == p) &
-                 (t["Status"].str.lower() == "completed")]
+        tp = (t[(t["Plate"] == p) & (t["Status"].str.lower() == "completed")]
               if not t.empty else t)
         km = tp["Distance"].sum()
         rows.append({
@@ -2439,15 +2512,8 @@ def page_reports(d, start, end, period_label):
                          if not eff.empty else float("nan")),
         })
     rep = pd.DataFrame(rows)
-
     erp_section("Vehicle Activity")
-    st.dataframe(
-        rep.style.format({
-            "Km": "{:,.0f}", "Fuel ETB": "{:,.0f}",
-            "Maintenance ETB": "{:,.0f}", "Avg km/L": "{:.2f}",
-        }, na_rep="–"),
-        hide_index=True, use_container_width=True,
-    )
+    st.dataframe(rep, hide_index=True, use_container_width=True)
 
     drv = d["Drivers"]
     driver_df = pd.DataFrame()
@@ -2463,18 +2529,17 @@ def page_reports(d, start, end, period_label):
                      if not anoms.empty else pd.DataFrame())
             drows.append({
                 "Driver": r.Driver_Name, "Deliveries": len(ok_t),
-                "Km": ok_t["Distance"].sum(),
-                "Anomalies": len(my_an),
+                "Km": ok_t["Distance"].sum(), "Anomalies": len(my_an),
             })
         driver_df = pd.DataFrame(drows)
         erp_section("Driver Activity")
         st.dataframe(driver_df, hide_index=True, use_container_width=True)
 
-    # Completed trips with routes
     completed = (t[t["Status"].str.lower() == "completed"] if not t.empty else t)
     trip_df = pd.DataFrame()
     if not completed.empty and "Start_Lat" in completed.columns:
-        routed = completed[completed["Start_Lat"].notna() & completed["End_Lat"].notna()]
+        routed = completed[(pd.to_numeric(completed["Start_Lat"], errors="coerce").fillna(0) != 0) |
+                           (pd.to_numeric(completed["End_Lat"], errors="coerce").fillna(0) != 0)]
         if not routed.empty:
             trip_df = routed[["Date", "Plate", "Driver", "From", "To"]].copy()
             trip_df["Task"] = routed.get("Task_Type", "Delivery").values \
@@ -2486,15 +2551,12 @@ def page_reports(d, start, end, period_label):
 
     anoms = detect_fuel_anomalies(f, d["Vehicles"])
     sp = d["Spare_Parts"]
-    low_sp = (sp[sp["Qty_On_Hand"] <= sp["Min_Qty"]]
-              if not sp.empty else pd.DataFrame())
+    low_sp = (sp[sp["Qty_On_Hand"] <= sp["Min_Qty"]] if not sp.empty else pd.DataFrame())
 
     erp_section("Export")
     c1, c2 = st.columns(2)
-    c1.download_button("⬇️ Download CSV",
-                       rep.to_csv(index=False).encode("utf-8"),
-                       "fleet_report.csv", "text/csv",
-                       use_container_width=True)
+    c1.download_button("⬇️ Download CSV", rep.to_csv(index=False).encode("utf-8"),
+                       "fleet_report.csv", "text/csv", use_container_width=True)
     if HAS_PDF:
         kpis = [
             ("Vehicles", len(plates)),
@@ -2508,8 +2570,7 @@ def page_reports(d, start, end, period_label):
                         rep, anoms, low_sp, driver_df, trip_df)
         c2.download_button("📄 Download PDF", pdf,
                            f"fleet_report_{dt.date.today():%Y%m%d}.pdf",
-                           "application/pdf", type="primary",
-                           use_container_width=True)
+                           "application/pdf", type="primary", use_container_width=True)
     else:
         c2.warning("Add `reportlab` to requirements to enable PDF.")
 
@@ -2537,7 +2598,6 @@ def main():
     user = st.session_state["_user"]
     today = dt.date.today()
     mode_lbl = "Google Sheets" if USE_GSHEETS else "SQLite"
-    gps_lbl = "· GPS ✅" if HAS_GEOLOC else "· GPS ⚠️"
     map_lbl = "· Maps ✅" if HAS_FOLIUM else "· Maps ⚠️"
 
     st.markdown(f"""
@@ -2546,7 +2606,7 @@ def main():
             <div style="font-size:32px;">🚚</div>
             <div>
                 <div class="brand-title">FLEET <span class="accent">COMMAND</span></div>
-                <div class="brand-sub">Delivery Operations • Ethiopia</div>
+                <div class="brand-sub">Furniture Delivery • Ethiopia</div>
             </div>
         </div>
         <div class="brand-date-pill">
