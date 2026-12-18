@@ -1,19 +1,17 @@
 """
-FLEET COMMAND v2 - Professional Fleet Operations Platform
+FLEET COMMAND v3 - Professional Fleet Operations Platform
 ==========================================================
-✨ Features:
-  * Ethiopian Calendar (dates shown & entered in EC)
-  * Individual driver accounts (username + PIN)
-  * Mobile-first Driver Portal
-  * Manager Dashboard with vehicle health scores
-  * Expense approval workflow
-  * Notifications & audit log
-  * Fuel-theft detection
-  * Google Sheets OR Local SQLite
+✨ v3 Changes:
+  * FIXED: pandas 3.0 itertuples `_row` bug (renamed to row_id)
+  * KPI deltas vs previous period + inline sparklines
+  * 5-tab driver portal (Home / Trips / Fuel / Expense / History)
+  * Fleet health board with reasons
+  * Notifications "mark all read"
+  * Working ReportLab PDF export
+  * SVG logo, polished CSS
 """
 import base64
 import datetime as dt
-import hashlib
 import importlib
 import io
 import json
@@ -31,14 +29,16 @@ try:
     import plotly.graph_objects as go
     HAS_PLOTLY = True
 except Exception:
-    px = None; go = None; HAS_PLOTLY = False
+    px = go = None
+    HAS_PLOTLY = False
 
 try:
     import gspread
     from google.oauth2 import service_account
     HAS_GSPREAD = True
 except Exception:
-    gspread = None; service_account = None; HAS_GSPREAD = False
+    gspread = service_account = None
+    HAS_GSPREAD = False
 
 try:
     from reportlab.lib import colors
@@ -50,267 +50,133 @@ try:
 except Exception:
     HAS_REPORTLAB = False
 
-st.set_page_config(
-    page_title="Fleet Command",
-    page_icon="🚚",
-    layout="wide",
-    initial_sidebar_state="auto",
+st.set_page_config(page_title="Fleet Command", page_icon="🚚",
+                   layout="wide", initial_sidebar_state="auto")
+
+# ---------------------------------------------------------------------------
+# Logo
+# ---------------------------------------------------------------------------
+LOGO_SVG = (
+    '<svg width="38" height="38" viewBox="0 0 38 38" fill="none">'
+    '<rect width="38" height="38" rx="9" fill="#006DFF"/>'
+    '<path d="M8 24h4l2-6h8l2 6h4M12 24v4m12-4v4M9 24l3-9h14l3 9" '
+    'stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+    '<circle cx="13" cy="28" r="2" fill="#fff"/><circle cx="25" cy="28" r="2" fill="#fff"/>'
+    '</svg>'
 )
 
 # ---------------------------------------------------------------------------
-# CSS — Dark Professional Theme
+# CSS
 # ---------------------------------------------------------------------------
 st.markdown("""
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Manrope:wght@400;500;600;700&display=swap');
-
-  :root {
-    --bg: #060A12;
-    --surface: rgba(19, 28, 48, .62);
-    --surface-solid: #101828;
-    --line: rgba(148, 163, 184, .14);
-    --line-strong: rgba(148, 163, 184, .26);
-    --text: #E6EDF7;
-    --muted: #8A9BB5;
-    --dim: #5B6B85;
-    --primary: #38BDF8;
-    --primary-2: #6366F1;
-    --green: #34D399;
-    --amber: #FBBF24;
-    --red: #FB7185;
-    --glow: 0 0 0 1px rgba(56,189,248,.35), 0 8px 30px rgba(56,189,248,.18);
-  }
-
-  html, body, .stApp, [class*="css"] { font-family: 'Manrope', system-ui, sans-serif; }
-  h1, h2, h3, h4, .brand-title, .kpi-value { font-family: 'Sora', 'Manrope', sans-serif !important; letter-spacing: -.02em; }
-  h4 { font-size: 1.05rem !important; font-weight: 600 !important; color: var(--text) !important; margin-top: 1.2rem !important; }
-
-  .stApp {
-    color: var(--text);
-    background:
-      radial-gradient(900px 500px at 8% -8%, rgba(56,189,248,.13), transparent 60%),
-      radial-gradient(800px 500px at 100% 0%, rgba(99,102,241,.14), transparent 55%),
-      radial-gradient(700px 500px at 50% 110%, rgba(52,211,153,.06), transparent 60%),
-      var(--bg);
-    background-attachment: fixed;
-  }
+  .stApp { background-color: #0B0F19; color: #E2E8F0; }
+  [data-testid="stSidebar"] { background-color: #0F1626; border-right: 1px solid #1E293B; }
   #MainMenu, footer { visibility: hidden; }
   header[data-testid="stHeader"] { background: transparent; }
-  .block-container { padding-top: 1.6rem !important; max-width: 1280px; }
 
-  ::-webkit-scrollbar { width: 8px; height: 8px; }
-  ::-webkit-scrollbar-thumb { background: #1E2A44; border-radius: 8px; }
-  ::-webkit-scrollbar-thumb:hover { background: #2B3A5C; }
-
-  /* ---------- Sidebar ---------- */
-  [data-testid="stSidebar"] {
-    background: linear-gradient(180deg, rgba(14,21,38,.96), rgba(8,12,22,.98));
-    border-right: 1px solid var(--line);
-  }
-  [data-testid="stSidebar"] h3 { font-size: 1.1rem !important; }
-  .side-user {
-    display: flex; gap: 12px; align-items: center;
-    padding: 12px; border-radius: 14px; margin-bottom: 8px;
-    background: var(--surface); border: 1px solid var(--line);
-  }
-  .avatar {
-    width: 42px; height: 42px; border-radius: 12px; flex: none;
-    display: grid; place-items: center; font-family: 'Sora'; font-weight: 700; color: #04121F;
-    background: linear-gradient(135deg, var(--primary), #A5B4FC);
-  }
-  .side-name { font-weight: 700; font-size: .95rem; color: #fff; line-height: 1.2; }
-  .side-role { font-size: .74rem; color: var(--muted); }
-
-  /* ---------- Header ---------- */
-  .brand-bar {
-    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
-    padding: 14px 18px; margin-bottom: 18px; border-radius: 18px;
-    background: linear-gradient(120deg, rgba(56,189,248,.10), rgba(99,102,241,.08) 55%, rgba(19,28,48,.5));
-    border: 1px solid var(--line); backdrop-filter: blur(14px);
-  }
-  .brand-left { display: flex; align-items: center; gap: 14px; }
-  .logo-mark {
-    width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center;
-    background: linear-gradient(135deg, var(--primary), var(--primary-2));
-    box-shadow: 0 6px 22px rgba(56,189,248,.35);
-  }
-  .brand-title { font-size: 1.4rem; font-weight: 800; color: #fff; margin: 0; line-height: 1; }
-  .brand-title span { background: linear-gradient(90deg, var(--primary), #A5B4FC); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .brand-sub { font-size: .76rem; color: var(--muted); margin-top: 4px; }
-  .brand-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .chip {
-    display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px;
-    font-size: .76rem; font-weight: 600; color: var(--text);
-    background: rgba(15,23,42,.7); border: 1px solid var(--line);
-  }
-  .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 0 rgba(52,211,153,.6); animation: pulse 2s infinite; }
-  @keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(52,211,153,0); } 100% { box-shadow: 0 0 0 0 rgba(52,211,153,0); } }
-
-  /* ---------- KPI cards ---------- */
   .kpi-card {
-    position: relative; overflow: hidden;
-    background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
-    padding: 16px 18px 15px; margin-bottom: 12px; backdrop-filter: blur(12px);
-    box-shadow: 0 10px 30px rgba(0,0,0,.28);
-    transition: border-color .2s ease, transform .2s ease;
+    background: linear-gradient(145deg, #131B2E 0%, #0F1626 100%);
+    border: 1px solid #1E293B; border-radius: 14px;
+    padding: 16px 18px; margin-bottom: 10px;
+    box-shadow: 0 4px 14px rgba(0,0,0,.28);
   }
-  .kpi-card::before {
-    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
-    background: var(--kpi, var(--primary)); box-shadow: 0 0 18px var(--kpi, var(--primary));
-  }
-  .kpi-card::after {
-    content: ""; position: absolute; right: -40px; top: -40px; width: 120px; height: 120px; border-radius: 50%;
-    background: radial-gradient(circle, var(--kpi, var(--primary)) 0%, transparent 70%); opacity: .12;
-  }
-  .kpi-card:hover { border-color: var(--line-strong); }
-  .kpi-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-  .kpi-label { font-size: .78rem; font-weight: 600; color: var(--muted); }
-  .kpi-icon { font-size: 1.05rem; opacity: .95; }
-  .kpi-value { font-size: 1.55rem; font-weight: 700; color: #fff; line-height: 1.1; font-variant-numeric: tabular-nums; }
-  .kpi-accent { color: var(--primary) !important; } .kpi-green { color: var(--green) !important; }
-  .kpi-amber { color: var(--amber) !important; } .kpi-red { color: var(--red) !important; }
-  .kpi-sub { font-size: .76rem; color: var(--dim); margin-top: 6px; }
-  .kpi-card.t-accent { --kpi: var(--primary); } .kpi-card.t-green { --kpi: var(--green); }
-  .kpi-card.t-amber { --kpi: var(--amber); } .kpi-card.t-red { --kpi: var(--red); }
-  .kpi-card.t-none { --kpi: #475569; }
+  .kpi-label { font-size: .70rem; font-weight: 600; text-transform: uppercase;
+               letter-spacing: .06em; color: #94A3B8; margin-bottom: 6px; }
+  .kpi-value { font-size: 1.42rem; font-weight: 700; color: #F8FAFC; line-height: 1.15; }
+  .kpi-accent { color: #3B82F6; } .kpi-green { color: #10B981; }
+  .kpi-amber { color: #F59E0B; } .kpi-red { color: #EF4444; }
+  .kpi-sub { font-size: .75rem; color: #64748B; margin-top: 4px; }
 
-  /* ---------- Ops / health cards ---------- */
   .ops-card {
-    background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
-    padding: 14px 16px; margin-bottom: 10px; backdrop-filter: blur(12px);
-    border-left: 3px solid var(--primary);
+    background: #131B2E; border: 1px solid #1E293B;
+    border-left: 4px solid #006DFF; border-radius: 12px;
+    padding: 14px 16px; margin-bottom: 10px;
   }
-  .ops-card.warn { border-left-color: var(--amber); background: linear-gradient(90deg, rgba(251,191,36,.07), var(--surface) 40%); }
-  .ops-card.danger { border-left-color: var(--red); background: linear-gradient(90deg, rgba(251,113,133,.09), var(--surface) 40%); }
-  .ops-card.ok { border-left-color: var(--green); background: linear-gradient(90deg, rgba(52,211,153,.07), var(--surface) 40%); }
+  .ops-card.warn { border-left-color: #F59E0B; }
+  .ops-card.danger { border-left-color: #EF4444; }
+  .ops-card.ok { border-left-color: #10B981; }
 
-  .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: .7rem; font-weight: 700; }
-  .badge-high { background: rgba(251,113,133,.15); color: #FDA4AF; border: 1px solid rgba(251,113,133,.35); }
-  .badge-med  { background: rgba(251,191,36,.14); color: #FCD34D; border: 1px solid rgba(251,191,36,.35); }
-  .badge-ok   { background: rgba(52,211,153,.14); color: #6EE7B7; border: 1px solid rgba(52,211,153,.35); }
-  .badge-blue { background: rgba(56,189,248,.14); color: #7DD3FC; border: 1px solid rgba(56,189,248,.35); }
+  .badge { display: inline-block; padding: 2px 9px; border-radius: 999px;
+           font-size: .68rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; }
+  .badge-high { background: rgba(239,68,68,.18); color: #F87171; border: 1px solid rgba(239,68,68,.35); }
+  .badge-med  { background: rgba(245,158,11,.18); color: #FBBF24; border: 1px solid rgba(245,158,11,.35); }
+  .badge-ok   { background: rgba(16,185,129,.18); color: #34D399; border: 1px solid rgba(16,185,129,.35); }
+  .badge-blue { background: rgba(0,109,255,.20); color: #60A5FA; border: 1px solid rgba(0,109,255,.40); }
 
-  /* ---------- Navigation pills ---------- */
+  .brand-bar { display: flex; align-items: center; justify-content: space-between;
+               padding: 10px 0 14px 0; border-bottom: 1px solid #1E293B;
+               margin-bottom: 14px; flex-wrap: wrap; gap: 8px; }
+  .brand-left { display: flex; align-items: center; gap: 10px; }
+  .logo-mark { display: flex; align-items: center; }
+  .brand-title { font-size: 1.5rem; font-weight: 800; color: #FFF; letter-spacing: -.02em; margin: 0; }
+  .brand-title span { color: #006DFF; }
+  .brand-sub { font-size: .72rem; color: #64748B; margin-top: 1px; }
+  .brand-meta { font-size: .78rem; color: #94A3B8; }
+
   div[role="radiogroup"] { gap: 6px !important; flex-wrap: wrap !important; }
   div[role="radiogroup"] label {
-    background: rgba(15,23,42,.6) !important; border: 1px solid var(--line) !important;
-    border-radius: 12px !important; padding: 8px 14px !important; margin: 0 !important;
-    transition: background .15s ease, border-color .15s ease, box-shadow .15s ease;
+    background: #131B2E !important; border: 1px solid #1E293B !important;
+    border-radius: 10px !important; padding: 7px 13px !important;
+    margin: 0 !important; transition: all .15s ease;
   }
-  div[role="radiogroup"] label > div:first-child { display: none !important; }
-  div[role="radiogroup"] label:hover { border-color: var(--line-strong) !important; background: rgba(30,41,68,.7) !important; }
   div[role="radiogroup"] label:has(input:checked) {
-    background: linear-gradient(135deg, rgba(56,189,248,.95), rgba(99,102,241,.95)) !important;
-    border-color: transparent !important; box-shadow: var(--glow);
+    background: #006DFF !important; border-color: #006DFF !important;
+    color: #FFF !important; font-weight: 600 !important;
   }
-  div[role="radiogroup"] label:has(input:checked) p { color: #04121F !important; font-weight: 700 !important; }
-  div[role="radiogroup"] label p { font-size: .84rem !important; margin: 0 !important; font-weight: 600; }
+  div[role="radiogroup"] label p { font-size: .85rem !important; margin: 0 !important; }
 
-  /* ---------- Buttons ---------- */
   .stButton > button, .stFormSubmitButton > button, .stDownloadButton > button {
-    border-radius: 12px !important; font-weight: 600 !important; min-height: 44px !important;
-    background: rgba(15,23,42,.7) !important; border: 1px solid var(--line-strong) !important; color: var(--text) !important;
-    transition: all .15s ease;
+    border-radius: 10px !important; font-weight: 600 !important;
+    min-height: 44px !important; border: 1px solid #1E293B !important;
   }
-  .stButton > button:hover, .stDownloadButton > button:hover { border-color: var(--primary) !important; color: #fff !important; }
-  button[kind="primary"], button[kind="primaryFormSubmit"] {
-    background: linear-gradient(135deg, #38BDF8, #6366F1) !important; border: none !important; color: #04121F !important; font-weight: 700 !important;
-    box-shadow: 0 8px 24px rgba(56,189,248,.28);
-  }
-  button[kind="primary"]:hover, button[kind="primaryFormSubmit"]:hover { filter: brightness(1.08); box-shadow: 0 10px 28px rgba(99,102,241,.4); color: #04121F !important; }
-  button:focus-visible, input:focus-visible { outline: 2px solid var(--primary) !important; outline-offset: 2px; }
+  button[kind="primary"] { background: #006DFF !important; border-color: #006DFF !important; color: #FFF !important; }
+  button[kind="primary"]:hover { background: #0056CC !important; }
 
-  /* ---------- Forms & inputs ---------- */
   div[data-testid="stForm"] {
-    background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 18px;
-    backdrop-filter: blur(12px);
+    background: #131B2E; border: 1px solid #1E293B;
+    border-radius: 14px; padding: 16px;
   }
-  div[data-baseweb="input"] > div, div[data-baseweb="select"] > div, div[data-baseweb="textarea"] > div,
-  .stNumberInput div[data-baseweb="input"] {
-    background: rgba(8,13,24,.75) !important; border-color: var(--line) !important; border-radius: 10px !important;
-  }
-  div[data-baseweb="input"]:focus-within > div, div[data-baseweb="select"]:focus-within > div {
-    border-color: var(--primary) !important; box-shadow: 0 0 0 3px rgba(56,189,248,.18);
-  }
-  label[data-testid="stWidgetLabel"] p { font-size: .82rem !important; color: var(--muted) !important; font-weight: 600; }
 
-  /* ---------- Tables, alerts, expanders ---------- */
-  div[data-testid="stDataFrame"] { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
-  div[data-testid="stAlert"] { border-radius: 14px; border: 1px solid var(--line); backdrop-filter: blur(10px); }
-  details { background: var(--surface); border: 1px solid var(--line) !important; border-radius: 14px !important; }
-  div[data-testid="stPlotlyChart"] {
-    background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 8px 8px 0;
-  }
-  hr { border-color: var(--line) !important; }
-
-  .eth-date-box { background: rgba(8,13,24,.7); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 6px; }
-
-  /* ---------- Login ---------- */
-  .login-hero { max-width: 460px; margin: 3rem auto 1.4rem; text-align: center; }
-  .login-hero .logo-mark { width: 64px; height: 64px; border-radius: 18px; margin: 0 auto 16px; }
-  .login-hero h1 { margin: 0; color: #fff; font-size: 2.2rem; font-weight: 800; }
-  .login-hero h1 span { background: linear-gradient(90deg, var(--primary), #A5B4FC); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .login-hero p { color: var(--muted); margin-top: 8px; font-size: .92rem; }
+  .driver-tab-bar { display: flex; gap: 6px; padding: 6px 0; margin-bottom: 8px; }
+  .driver-tab-bar label { flex: 1; }
 
   @media (max-width: 768px) {
-    .block-container { padding: .8rem .75rem 3rem !important; }
-    .brand-bar { padding: 12px 14px; }
-    .brand-title { font-size: 1.15rem; }
-    .kpi-value { font-size: 1.25rem; }
-    .kpi-card { padding: 13px 14px; }
+    .block-container { padding: .8rem .75rem 3rem .75rem !important; }
+    .brand-title { font-size: 1.2rem; }
+    .brand-sub { display: none; }
+    .kpi-value { font-size: 1.15rem; }
+    .kpi-card { padding: 12px 14px; }
     div[role="radiogroup"] label { padding: 8px 10px !important; flex: 1 1 auto; justify-content: center; }
   }
-  @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } * { transition: none !important; } }
 </style>
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
-# Schema
+# Schema (note: `row_id` is used in DataFrames; SQLite column stays `_row`)
 # ---------------------------------------------------------------------------
 SCHEMA = {
-    "Vehicles": [
-        "Plate", "Type", "Make_Model", "Year", "Status", "Odometer",
-        "Tank_Capacity_L", "Expected_KmPerL",
-        "Insurance_Expiry", "Inspection_Expiry", "Next_Service_Km", "Next_Service_Date", "Notes",
-    ],
-    "Drivers": [
-        "Driver_Name", "Phone", "License_No", "License_Expiry", "Status", "Assigned_Plate",
-        "Username", "PIN", "Role",
-    ],
-    "Fuel_Log": [
-        "Date", "Plate", "Driver", "Liters", "Price_Per_L", "Total", "Odometer",
-        "Station", "Full_Tank", "Notes",
-    ],
-    "Maintenance": [
-        "Date", "Plate", "Type", "Description", "Cost", "Odometer", "Vendor",
-        "Next_Service_Km", "Next_Service_Date",
-    ],
-    "Trips": [
-        "Date", "Plate", "Driver", "From", "To", "Start_Km", "End_Km", "Distance",
-        "Cargo", "Revenue", "Status", "Requested_By", "Approval_Status", "Approved_By",
-        "Approval_Note", "Request_Date",
-    ],
-    "Tyres": [
-        "Plate", "Position", "Serial_No", "Brand_Model", "Size", "Installed_Date",
-        "Installed_Km", "Tread_Depth_mm", "Status", "Cost", "Notes",
-    ],
-    "Spare_Parts": [
-        "Part_Code", "Part_Name", "Category", "Unit", "Qty_On_Hand", "Min_Qty",
-        "Unit_Cost", "Location", "Supplier", "Last_Updated",
-    ],
-    "Parts_Usage": [
-        "Date", "Part_Code", "Part_Name", "Qty", "Plate", "Used_By", "Notes",
-    ],
-    "Expenses": [
-        "Date", "Plate", "Driver", "Category", "Description", "Amount",
-        "Receipt_No", "Status", "Approved_By", "Notes",
-    ],
-    "Notifications": [
-        "Date", "To_User", "Title", "Message", "Type", "Read_Status",
-    ],
-    "Audit_Log": [
-        "Timestamp", "User", "Action", "Table_Name", "Record_ID", "Details",
-    ],
+    "Vehicles": ["Plate", "Type", "Make_Model", "Year", "Status", "Odometer",
+                 "Tank_Capacity_L", "Expected_KmPerL", "Insurance_Expiry",
+                 "Inspection_Expiry", "Next_Service_Km", "Next_Service_Date", "Notes"],
+    "Drivers": ["Driver_Name", "Phone", "License_No", "License_Expiry", "Status",
+                "Assigned_Plate", "Username", "PIN", "Role"],
+    "Fuel_Log": ["Date", "Plate", "Driver", "Liters", "Price_Per_L", "Total",
+                 "Odometer", "Station", "Full_Tank", "Notes"],
+    "Maintenance": ["Date", "Plate", "Type", "Description", "Cost", "Odometer",
+                    "Vendor", "Next_Service_Km", "Next_Service_Date"],
+    "Trips": ["Date", "Plate", "Driver", "From", "To", "Start_Km", "End_Km",
+              "Distance", "Cargo", "Revenue", "Status", "Requested_By",
+              "Approval_Status", "Approved_By", "Approval_Note", "Request_Date"],
+    "Tyres": ["Plate", "Position", "Serial_No", "Brand_Model", "Size",
+              "Installed_Date", "Installed_Km", "Tread_Depth_mm", "Status", "Cost", "Notes"],
+    "Spare_Parts": ["Part_Code", "Part_Name", "Category", "Unit", "Qty_On_Hand",
+                    "Min_Qty", "Unit_Cost", "Location", "Supplier", "Last_Updated"],
+    "Parts_Usage": ["Date", "Part_Code", "Part_Name", "Qty", "Plate", "Used_By", "Notes"],
+    "Expenses": ["Date", "Plate", "Driver", "Category", "Description", "Amount",
+                 "Receipt_No", "Status", "Approved_By", "Notes"],
+    "Notifications": ["Date", "To_User", "Title", "Message", "Type", "Read_Status"],
+    "Audit_Log": ["Timestamp", "User", "Action", "Table_Name", "Record_ID", "Details"],
 }
 
 NUM_COLS = {
@@ -344,15 +210,11 @@ DATE_COLS = {
 VEHICLE_TYPES = ["Truck", "Trailer", "Pickup", "Van", "Bus", "Car", "Motorbike", "Other"]
 MAINT_TYPES = ["Routine service", "Oil change", "Tyres", "Brakes", "Battery",
                "Engine repair", "Body work", "Electrical", "Other"]
-TYRE_POSITIONS = [
-    "Front Left (FL)", "Front Right (FR)",
-    "Rear Left Outer (RLO)", "Rear Left Inner (RLI)",
-    "Rear Right Outer (RRO)", "Rear Right Inner (RRI)",
-    "Drive Axle 2 Left Outer", "Drive Axle 2 Left Inner",
-    "Drive Axle 2 Right Outer", "Drive Axle 2 Right Inner",
-    "Trailer L1", "Trailer R1", "Trailer L2", "Trailer R2",
-    "Spare 1", "Spare 2",
-]
+TYRE_POSITIONS = ["Front Left (FL)", "Front Right (FR)", "Rear Left Outer (RLO)",
+                  "Rear Left Inner (RLI)", "Rear Right Outer (RRO)", "Rear Right Inner (RRI)",
+                  "Drive Axle 2 Left Outer", "Drive Axle 2 Left Inner",
+                  "Drive Axle 2 Right Outer", "Drive Axle 2 Right Inner",
+                  "Trailer L1", "Trailer R1", "Trailer L2", "Trailer R2", "Spare 1", "Spare 2"]
 TYRE_STATUSES = ["In use", "Good", "Needs rotation", "Worn", "Punctured", "Replaced / Scrapped"]
 PART_CATEGORIES = ["Filters", "Brakes", "Engine", "Electrical", "Suspension",
                    "Transmission", "Oils & Fluids", "Body & Lights", "Tyres & Tubes", "Other"]
@@ -363,40 +225,30 @@ LOCAL_DB_PATH = os.environ.get("FLEET_DB_PATH", "fleet_data.db")
 # ---------------------------------------------------------------------------
 # Ethiopian Calendar
 # ---------------------------------------------------------------------------
-ETH_MONTHS = [
-    "Meskerem", "Tikimt", "Hidar", "Tahsas", "Tir", "Yekatit",
-    "Megabit", "Miazia", "Ginbot", "Sene", "Hamle", "Nehase", "Pagume",
-]
+ETH_MONTHS = ["Meskerem", "Tikimt", "Hidar", "Tahsas", "Tir", "Yekatit",
+              "Megabit", "Miazia", "Ginbot", "Sene", "Hamle", "Nehase", "Pagume"]
 
 def _meskerem1(ey):
-    """Gregorian date of Meskerem 1 for Ethiopian year ey."""
     gy = ey + 7
-    if ey % 4 == 0:
-        return dt.date(gy, 9, 12)
-    return dt.date(gy, 9, 11)
+    return dt.date(gy, 9, 12) if ey % 4 == 0 else dt.date(gy, 9, 11)
 
 def eth_to_greg(ey, em, ed):
-    """Ethiopian date -> Gregorian date."""
     return _meskerem1(ey) + dt.timedelta(days=(em - 1) * 30 + (ed - 1))
 
 def greg_to_eth(g):
-    """Gregorian date -> Ethiopian (year, month, day)."""
-    if hasattr(g, "date"):
+    if hasattr(g, "date") and not isinstance(g, dt.date):
         g = g.date()
     if isinstance(g, str):
         g = dt.date.fromisoformat(g[:10])
     ey = g.year - 7
-    ny = _meskerem1(ey)
-    if g < ny:
+    if g < _meskerem1(ey):
         ey -= 1
     elif g >= _meskerem1(ey + 1):
         ey += 1
-    ny = _meskerem1(ey)
-    offset = (g - ny).days
+    offset = (g - _meskerem1(ey)).days
     return ey, offset // 30 + 1, offset % 30 + 1
 
 def eth_fmt(g, short=False):
-    """Ethiopian date string."""
     if g is None or pd.isna(g):
         return ""
     try:
@@ -405,14 +257,11 @@ def eth_fmt(g, short=False):
         if isinstance(g, str):
             g = dt.date.fromisoformat(g[:10])
         ey, em, ed = greg_to_eth(g)
-        if short:
-            return f"{ed:02d}/{em:02d}/{ey}"
-        return f"{ed} {ETH_MONTHS[em-1]} {ey}"
+        return f"{ed:02d}/{em:02d}/{ey}" if short else f"{ed} {ETH_MONTHS[em-1]} {ey}"
     except Exception:
         return ""
 
 def eth_date_input(label, default=None, key="", compact=False):
-    """Ethiopian calendar date picker. Returns Gregorian date."""
     if default is None:
         default = dt.date.today()
     if hasattr(default, "date") and not isinstance(default, dt.date):
@@ -422,9 +271,9 @@ def eth_date_input(label, default=None, key="", compact=False):
             default = dt.date.fromisoformat(default[:10])
         except Exception:
             default = dt.date.today()
-
     ey, em, ed = greg_to_eth(default)
-    st.markdown(f"🗓️ **{label}**" + (f" <span style='color:#64748B;font-size:.75rem;'>— Ethiopian Calendar</span>" if not compact else ""),
+    st.markdown(f"🗓️ **{label}**" + ("" if compact else
+                " <span style='color:#64748B;font-size:.75rem;'>— Ethiopian Calendar</span>"),
                 unsafe_allow_html=True)
     c1, c2, c3 = st.columns([1, 1.6, 1])
     with c1:
@@ -446,45 +295,47 @@ def eth_date_input(label, default=None, key="", compact=False):
 # ---------------------------------------------------------------------------
 # UI Helpers
 # ---------------------------------------------------------------------------
-LOGO_SVG = (
-    '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#04121F" stroke-width="2.2" '
-    'stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7z"/>'
-    '<circle cx="7" cy="17.5" r="1.8" fill="#04121F"/><circle cx="17" cy="17.5" r="1.8" fill="#04121F"/></svg>'
-)
+def sparkline_svg(values, color="#3B82F6", width=90, height=22):
+    vals = [float(v) for v in values if pd.notna(v)]
+    if len(vals) < 2:
+        return ""
+    mn, mx = min(vals), max(vals)
+    if mx == mn:
+        mx = mn + 1
+    pts = []
+    for i, v in enumerate(vals):
+        x = i / (len(vals) - 1) * width
+        y = height - 2 - (v - mn) / (mx - mn) * (height - 4)
+        pts.append(f"{x:.1f},{y:.1f}")
+    return (f'<svg width="{width}" height="{height}" style="display:block;margin-top:6px;">'
+            f'<polyline points="{" ".join(pts)}" fill="none" stroke="{color}" '
+            f'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>')
 
-KPI_ICONS = {
-    "fleet": "🚚", "fuel": "⛽", "maint": "🔧", "revenue": "💰", "net": "📈",
-    "economy": "🌿", "cost": "🧮", "pending": "⏳", "flags": "🚨", "open": "🛣️",
-    "approved": "✅", "stock": "📦",
-}
-
-def kpi_card(label, value, sub="", tone=""):
-    icon = next((v for k, v in KPI_ICONS.items() if k in label.lower()), "◆")
-    t = (tone or "").replace("kpi-", "")
-    t = t if t in ("accent", "green", "amber", "red") else "none"
+def kpi_card(label, value, sub="", tone="", delta=None, spark=None):
+    cls = f"kpi-value {tone}".strip()
+    delta_html = ""
+    if delta is not None:
+        arrow = "▲" if delta > 0 else ("▼" if delta < 0 else "–")
+        dcls = "kpi-green" if delta > 0 else ("kpi-red" if delta < 0 else "kpi-sub")
+        delta_html = (f' <span class="{dcls}" style="font-size:.75rem;font-weight:600;">'
+                      f'{arrow} {abs(delta):.1f}%</span>')
     sub_html = f'<div class="kpi-sub">{sub}</div>' if sub else ""
+    spark_html = sparkline_svg(spark) if spark else ""
     st.markdown(
-        f'<div class="kpi-card t-{t}">'
-        f'<div class="kpi-top"><span class="kpi-label">{label}</span><span class="kpi-icon">{icon}</span></div>'
-        f'<div class="kpi-value {tone}">{value}</div>{sub_html}</div>',
+        f'<div class="kpi-card"><div class="kpi-label">{label}</div>'
+        f'<div class="{cls}">{value}{delta_html}</div>{sub_html}{spark_html}</div>',
         unsafe_allow_html=True,
     )
-
-CHART_COLORS = ["#38BDF8", "#FBBF24", "#34D399", "#A78BFA", "#FB7185", "#22D3EE"]
 
 def style_plotly(fig):
     fig.update_layout(
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="Manrope, sans-serif", color="#B6C2D6", size=12),
-        colorway=CHART_COLORS,
+        font=dict(color="#CBD5E1", size=12),
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, title=None),
-        margin=dict(l=12, r=12, t=36, b=12),
-        hoverlabel=dict(bgcolor="#0B1220", bordercolor="#38BDF8", font=dict(family="Manrope", color="#E6EDF7")),
-        xaxis=dict(gridcolor="rgba(148,163,184,.08)", zerolinecolor="rgba(148,163,184,.15)", showline=False),
-        yaxis=dict(gridcolor="rgba(148,163,184,.10)", zerolinecolor="rgba(148,163,184,.15)", showline=False),
-        bargap=0.35,
+        margin=dict(l=10, r=10, t=30, b=10),
+        xaxis=dict(gridcolor="#1E293B", zerolinecolor="#1E293B"),
+        yaxis=dict(gridcolor="#1E293B", zerolinecolor="#1E293B"),
     )
-    fig.update_traces(marker_line_width=0, selector=dict(type="bar"))
     return fig
 
 def health_badge(score):
@@ -493,6 +344,15 @@ def health_badge(score):
     if score >= 60:
         return "warn", "badge-med", "Attention"
     return "danger", "badge-high", "Critical"
+
+def prev_period(start, end):
+    days = max((end - start).days, 1)
+    return start - pd.Timedelta(days=days + 1), start - pd.Timedelta(days=1)
+
+def kpi_delta(curr, prev):
+    if prev == 0:
+        return None if curr == 0 else 100.0
+    return (curr - prev) / prev * 100
 
 # ---------------------------------------------------------------------------
 # Backend Detection
@@ -515,7 +375,8 @@ def _init_sqlite():
     cur = conn.cursor()
     for table, cols in SCHEMA.items():
         col_defs = ", ".join([f'"{c}" TEXT' for c in cols])
-        cur.execute(f'CREATE TABLE IF NOT EXISTS "{table}" (_row INTEGER PRIMARY KEY AUTOINCREMENT, {col_defs})')
+        cur.execute(f'CREATE TABLE IF NOT EXISTS "{table}" '
+                    f'(_row INTEGER PRIMARY KEY AUTOINCREMENT, {col_defs})')
         cur.execute(f'PRAGMA table_info("{table}")')
         existing = {r[1] for r in cur.fetchall()}
         for c in cols:
@@ -526,9 +387,11 @@ def _init_sqlite():
 
 @st.cache_resource(show_spinner=False)
 def _creds():
-    scope = ["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
+    scope = ["https://www.googleapis.com/auth/spreadsheets",
+             "https://www.googleapis.com/auth/drive"]
     s = st.secrets["gcp_service_account"]
-    info = json.loads(base64.b64decode(s["key_base64"]).decode("utf-8")) if "key_base64" in s else dict(s)
+    info = (json.loads(base64.b64decode(s["key_base64"]).decode("utf-8"))
+            if "key_base64" in s else dict(s))
     return service_account.Credentials.from_service_account_info(info, scopes=scope)
 
 @st.cache_resource(show_spinner=False)
@@ -629,11 +492,13 @@ def _clean_df(df, title):
         if c in df.columns:
             df[c] = pd.to_datetime(df[c].replace("", pd.NA), errors="coerce")
     for c in df.columns:
-        if c not in NUM_COLS[title] and c not in DATE_COLS[title] and c != "_row":
+        if c not in NUM_COLS[title] and c not in DATE_COLS[title] and c != "row_id":
             df[c] = df[c].astype(str).str.strip().replace({"nan": "", "<NA>": "", "None": ""})
     return df
 
 def _frame_from_raw(raw, title):
+    """Build DataFrame from gsheet raw values. NOTE: uses `row_id` (not `_row`)
+    to avoid pandas 3.0 itertuples attribute-renaming bug."""
     headers = SCHEMA[title]
     rows = raw[1:] if raw else []
     width = len(headers)
@@ -641,8 +506,8 @@ def _frame_from_raw(raw, title):
     for i, r in enumerate(rows):
         r = list(r)[:width] + [""] * max(0, width - len(r))
         if any(str(c).strip() for c in r):
-            clean.append(r + [i + 2])
-    df = pd.DataFrame(clean, columns=headers + ["_row"])
+            clean.append(r + [i + 2])  # sheet row = i+2 (1 header + 1-based)
+    df = pd.DataFrame(clean, columns=headers + ["row_id"])
     return _clean_df(df, title)
 
 @st.cache_data(ttl=120, show_spinner="Syncing fleet data…")
@@ -660,7 +525,8 @@ def load_all():
         conn = _sqlite_conn()
         for t, cols in SCHEMA.items():
             sel = ", ".join([f'"{c}"' for c in cols])
-            df = pd.read_sql_query(f'SELECT {sel}, _row FROM "{t}"', conn)
+            # Alias SQLite `_row` -> `row_id` for pandas 3.0 safety
+            df = pd.read_sql_query(f'SELECT {sel}, _row AS row_id FROM "{t}"', conn)
             out[t] = _clean_df(df, t)
         conn.close()
 
@@ -688,11 +554,12 @@ def write_row(title, values):
     load_all.clear()
 
 def update_cells(title, row_id, changes):
+    """Update by `row_id` (works for both SQLite and Google Sheets)."""
     if not changes:
         return
     if USE_GSHEETS:
         headers = SCHEMA[title]
-        payload = [{"range": gspread.utils.rowcol_to_a1(row_id, headers.index(col) + 1),
+        payload = [{"range": gspread.utils.rowcol_to_a1(int(row_id), headers.index(col) + 1),
                     "values": [[fmt_val(val)]]}
                    for col, val in changes.items()]
         _ws(title).batch_update(payload, value_input_option="RAW")
@@ -717,19 +584,15 @@ def in_period(df, col, start, end):
 
 def audit(user, action, table, record_id="", details=""):
     try:
-        write_row("Audit_Log", [
-            dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            user, action, table, str(record_id), details[:200],
-        ])
+        write_row("Audit_Log", [dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                user, action, table, str(record_id), details[:200]])
     except Exception:
         pass
 
 def notify(to_user, title, message, ntype="info"):
     try:
-        write_row("Notifications", [
-            dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            to_user, title, message, ntype, "Unread",
-        ])
+        write_row("Notifications", [dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                    to_user, title, message, ntype, "Unread"])
     except Exception:
         pass
 
@@ -774,21 +637,17 @@ def detect_fuel_anomalies(fuel, vehicles, drop_pct=25.0, spike_pct=50.0):
             elif r.KmPerL > baseline * (1 + spike_pct / 100.0):
                 reasons.append(f"High spike: {r.KmPerL:.2f} vs {baseline:.2f}")
         if reasons:
-            flags.append({
-                "Date": r.Date, "Plate": r.Plate, "Driver": r.Driver,
-                "Liters": r.Liters, "Tank_L": tank if tank > 0 else float("nan"),
-                "KmPerL": r.KmPerL, "Expected": baseline if baseline > 0 else float("nan"),
-                "Severity": sev, "Reason": " | ".join(reasons),
-            })
+            flags.append({"Date": r.Date, "Plate": r.Plate, "Driver": r.Driver,
+                          "Liters": r.Liters, "Tank_L": tank if tank > 0 else float("nan"),
+                          "KmPerL": r.KmPerL, "Expected": baseline if baseline > 0 else float("nan"),
+                          "Severity": sev, "Reason": " | ".join(reasons)})
     out = pd.DataFrame(flags)
     if not out.empty:
         out = out.sort_values(["Severity", "Date"], ascending=[True, False]).reset_index(drop=True)
     return out
 
 def vehicle_health(vehicle, odo, fuel_df, maint_df, today):
-    """Return (score 0-100, list of reasons)."""
-    score = 100
-    reasons = []
+    score, reasons = 100, []
     if vehicle.Next_Service_Km > 0 and odo > 0:
         km_left = vehicle.Next_Service_Km - odo
         if km_left <= 0:
@@ -876,26 +735,105 @@ def alerts(d, soon=30):
     return out
 
 # ---------------------------------------------------------------------------
+# PDF Report
+# ---------------------------------------------------------------------------
+def build_pdf_report(title, period_label, kpis, perf_df, anom_df, low_parts_df, driver_df=None):
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4),
+                            leftMargin=14 * mm, rightMargin=14 * mm,
+                            topMargin=14 * mm, bottomMargin=14 * mm)
+    styles = getSampleStyleSheet()
+    story = [
+        Paragraph(f"<b>{title}</b>", styles["Title"]),
+        Paragraph(f"Period: {period_label} &nbsp;|&nbsp; "
+                  f"Generated: {eth_fmt(dt.date.today())} EC ({dt.date.today():%Y-%m-%d})",
+                  styles["Normal"]),
+        Spacer(1, 6 * mm),
+    ]
+    kt = Table([[k for k, _ in kpis], [str(v) for _, v in kpis]], hAlign="LEFT")
+    kt.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0B0F19")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, 0), 8),
+        ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#F1F5F9")),
+        ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 1), (-1, 1), 10),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.extend([kt, Spacer(1, 7 * mm)])
+
+    def add_table(heading, df, cols):
+        story.append(Paragraph(f"<b>{heading}</b>", styles["Heading3"]))
+        if df is None or df.empty:
+            story.extend([Paragraph("No records.", styles["Normal"]), Spacer(1, 4 * mm)])
+            return
+        rows = [cols]
+        for _, r in df[cols].iterrows():
+            vals = []
+            for c in cols:
+                v = r[c]
+                if isinstance(v, (pd.Timestamp, dt.date, dt.datetime)):
+                    vals.append("" if pd.isna(v) else v.strftime("%Y-%m-%d"))
+                elif isinstance(v, float):
+                    vals.append("–" if pd.isna(v) else
+                                (f"{v:,.2f}" if "per km" in c or "km/L" in c else f"{v:,.0f}"))
+                else:
+                    vals.append(str(v)[:45])
+            rows.append(vals)
+        t = Table(rows, repeatRows=1, hAlign="LEFT")
+        t.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#006DFF")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+            ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+        ]))
+        story.extend([t, Spacer(1, 6 * mm)])
+
+    add_table("Vehicle Performance", perf_df,
+              ["Plate", "Trips", "Km", "Fuel ETB", "Maintenance ETB",
+               "Revenue ETB", "Net ETB", "Cost per km", "Avg km/L"])
+    if driver_df is not None and not driver_df.empty:
+        add_table("Driver Performance", driver_df,
+                  ["Driver", "Trips", "Km", "Revenue ETB", "Anomalies"])
+    if anom_df is not None and not anom_df.empty:
+        add_table("Fuel Anomaly Flags", anom_df,
+                  ["Date", "Plate", "Driver", "Liters", "KmPerL", "Severity", "Reason"])
+    if low_parts_df is not None and not low_parts_df.empty:
+        add_table("Low Spare Parts Stock", low_parts_df,
+                  ["Part_Code", "Part_Name", "Category", "Qty_On_Hand", "Min_Qty", "Unit"])
+    doc.build(story)
+    buf.seek(0)
+    return buf.getvalue()
+
+# ---------------------------------------------------------------------------
 # Auth Gate
 # ---------------------------------------------------------------------------
 def gate(d):
     if st.session_state.get("_user"):
         return True
-
     drv = d["Drivers"]
     has_users = (not drv.empty) and drv["Username"].astype(str).str.strip().ne("").any()
 
     st.markdown(
-        '<div class="login-hero">'
-        '<div class="logo-mark">' + LOGO_SVG + '</div>'
-        '<h1>FLEET <span>COMMAND</span></h1>'
-        '<p>Every vehicle, driver and birr in one place.</p></div>',
+        f'<div style="max-width:460px;margin:2rem auto 1rem auto;text-align:center;">'
+        f'<div style="display:inline-block;margin-bottom:10px;">{LOGO_SVG}</div>'
+        f'<h1 style="margin:0;color:#fff;font-size:2rem;font-weight:800;">'
+        f'FLEET <span style="color:#006DFF;">COMMAND</span></h1>'
+        f'<p style="color:#94A3B8;margin-top:6px;">Professional Fleet Operations</p></div>',
         unsafe_allow_html=True,
     )
     _, mid, _ = st.columns([1, 2, 1])
     with mid:
         if not has_users:
-            st.info("👋 **First-time setup** — create your manager account to begin.")
+            st.info("👋 **First-time setup** — create your manager account.")
             with st.form("setup"):
                 name = st.text_input("Your Name *")
                 username = st.text_input("Username *", placeholder="e.g. admin")
@@ -903,7 +841,7 @@ def gate(d):
                 pw2 = st.text_input("Confirm Password *", type="password")
                 if st.form_submit_button("Create Manager Account", type="primary", use_container_width=True):
                     if not (name and username and pw):
-                        st.error("All fields are required.")
+                        st.error("All fields required.")
                     elif pw != pw2:
                         st.error("Passwords do not match.")
                     else:
@@ -928,21 +866,21 @@ def gate(d):
                         "name": row["Driver_Name"],
                         "role": (row["Role"] or "Driver").strip(),
                         "plate": row["Assigned_Plate"] or "",
-                        "row_id": int(row["_row"]),
+                        "row_id": int(row["row_id"]),
                     }
                     st.rerun()
     return False
 
 # ---------------------------------------------------------------------------
-# DRIVER PORTAL
+# DRIVER PORTAL - 5 tabs
 # ---------------------------------------------------------------------------
-def driver_portal(d, user):
-    veh, trips, fuel, exp = d["Vehicles"], d["Trips"], d["Fuel_Log"], d["Expenses"]
-    plates = veh["Plate"].tolist()
-    my_name = user["name"]
+DRIVER_TABS = ["🏠 Home", "🛣️ Trips", "⛽ Fuel", "💰 Expense", "📋 History"]
 
-    st.markdown(f"### Welcome back, {my_name}")
+def _driver_header(d, user):
+    veh = d["Vehicles"]
+    plates = veh["Plate"].tolist()
     my_plate = user.get("plate") or ""
+    st.markdown(f"### 👋 Welcome, {user['name']}")
     if my_plate and my_plate in plates:
         vrow = veh[veh["Plate"] == my_plate].iloc[0]
         odo_now = d["odo"].get(my_plate, vrow["Odometer"])
@@ -955,143 +893,30 @@ def driver_portal(d, user):
             unsafe_allow_html=True,
         )
 
+def _drv_home(d, user):
+    my_name = user["name"]
+    trips, notifs = d["Trips"], d["Notifications"]
     my_trips = trips[trips["Driver"].str.lower() == my_name.lower()] if not trips.empty else pd.DataFrame()
     my_pending = int((my_trips["Approval_Status"].str.lower() == "pending").sum()) if not my_trips.empty else 0
     my_approved = int((my_trips["Approval_Status"].str.lower() == "approved").sum()) if not my_trips.empty else 0
-    my_open = my_trips[
-        (my_trips["Approval_Status"].str.lower() == "approved") &
-        (my_trips["Status"].str.lower() != "completed")
-    ] if not my_trips.empty else pd.DataFrame()
+    my_open = my_trips[(my_trips["Approval_Status"].str.lower() == "approved") &
+                       (my_trips["Status"].str.lower() != "completed")] if not my_trips.empty else pd.DataFrame()
 
     c1, c2, c3 = st.columns(3)
     with c1:
-        kpi_card("Pending", str(my_pending), "Waiting approval", "kpi-amber" if my_pending else "")
+        kpi_card("Pending", str(my_pending), "Awaiting approval",
+                 "kpi-amber" if my_pending else "")
     with c2:
-        kpi_card("Open Trips", str(len(my_open)), "Ready to drive", "kpi-green" if len(my_open) else "")
+        kpi_card("Open Trips", str(len(my_open)), "Ready to drive",
+                 "kpi-green" if len(my_open) else "")
     with c3:
-        kpi_card("Approved (all)", str(my_approved), "Lifetime trips")
-
-    action = st.radio("Quick Action",
-                      ["➕ Request Trip", "⛽ Log Fuel", "🏁 Close Trip", "💰 Report Expense", "📋 My Trips"],
-                      horizontal=True, label_visibility="collapsed", key="drv_action")
-
-    if action == "➕ Request Trip":
-        if not plates:
-            st.warning("Ask your manager to add vehicles first.")
-            return
-        with st.form("mob_req", clear_on_submit=True):
-            st.markdown("#### Request a Trip")
-            plate = st.selectbox("Vehicle", plates,
-                                 index=plates.index(my_plate) if my_plate in plates else 0)
-            date = eth_date_input("Trip Date", key="mob_req_date")
-            frm = st.text_input("From *", placeholder="e.g. Addis Ababa")
-            to = st.text_input("To *", placeholder="e.g. Hawassa")
-            cargo = st.text_input("Cargo / Purpose")
-            if st.form_submit_button("Send Trip Request", type="primary", use_container_width=True):
-                if not frm or not to:
-                    st.error("Enter both From and To.")
-                else:
-                    sk = float(d["odo"].get(plate, 0))
-                    write_row("Trips", [date, plate, my_name, frm, to, sk, "", 0, cargo, 0,
-                                        "Requested", my_name, "Pending", "", "", dt.date.today()])
-                    audit(my_name, "Request trip", "Trips", "", f"{frm} → {to}")
-                    flash(f"Request sent! {frm} → {to} is pending manager approval.")
-
-    elif action == "⛽ Log Fuel":
-        if not plates:
-            st.warning("Ask your manager to add vehicles first.")
-            return
-        with st.form("mob_fuel", clear_on_submit=True):
-            st.markdown("#### Log Fuel Fill-Up")
-            plate = st.selectbox("Vehicle", plates,
-                                 index=plates.index(my_plate) if my_plate in plates else 0)
-            date = eth_date_input("Date", key="mob_fuel_date")
-            liters = st.number_input("Liters Filled", min_value=0.0, step=1.0, format="%.1f")
-            price = st.number_input("Price per Liter (ETB)", min_value=0.0, step=0.5, format="%.2f")
-            odo = st.number_input("Current Odometer (km)", min_value=0.0, step=1.0, format="%.0f",
-                                  value=float(d["odo"].get(my_plate or (plates[0] if plates else ""), 0)))
-            station = st.text_input("Station Name")
-            full = st.checkbox("Full Tank?", value=True)
-            if st.form_submit_button("Save Fuel Log", type="primary", use_container_width=True):
-                if liters <= 0 or price <= 0:
-                    st.error("Enter liters and price.")
-                else:
-                    write_row("Fuel_Log", [date, plate, my_name, liters, price,
-                                           round(liters * price, 2), odo, station,
-                                           "Yes" if full else "No", "Mobile entry"])
-                    vrow = veh[veh["Plate"] == plate]
-                    if not vrow.empty and odo > vrow.iloc[0]["Odometer"]:
-                        update_cells("Vehicles", int(vrow.iloc[0]["_row"]), {"Odometer": odo})
-                    audit(my_name, "Log fuel", "Fuel_Log", "", f"{plate}: {liters:g} L")
-                    flash(f"Saved: {liters:g} L ({etb(liters * price)})")
-
-    elif action == "🏁 Close Trip":
-        st.markdown("#### Close an Approved Trip")
-        if my_open.empty:
-            st.info("No approved open trips to close right now.")
-        else:
-            for r in my_open.itertuples():
-                with st.container(border=True):
-                    st.markdown(f"**{r.Plate}** · {r.From} → {r.To}")
-                    st.caption(f"Start km: {r.Start_Km:,.0f} · Cargo: {r.Cargo or '–'}")
-                    with st.form(f"mob_close_{r._row}"):
-                        ek = st.number_input("End Odometer (km)", min_value=0.0, step=1.0, format="%.0f",
-                                             value=float(max(r.Start_Km, d["odo"].get(r.Plate, 0))))
-                        if st.form_submit_button("Mark Completed", type="primary", use_container_width=True):
-                            if ek <= r.Start_Km:
-                                st.error("End km must be greater than Start km.")
-                            else:
-                                update_cells("Trips", int(r._row), {
-                                    "End_Km": ek, "Distance": ek - r.Start_Km, "Status": "Completed",
-                                })
-                                vrow = veh[veh["Plate"] == r.Plate]
-                                if not vrow.empty and ek > vrow.iloc[0]["Odometer"]:
-                                    update_cells("Vehicles", int(vrow.iloc[0]["_row"]), {"Odometer": ek})
-                                audit(my_name, "Close trip", "Trips", r._row, f"{ek - r.Start_Km:,.0f} km")
-                                flash(f"Trip completed: {ek - r.Start_Km:,.0f} km logged.")
-
-    elif action == "💰 Report Expense":
-        with st.form("mob_exp", clear_on_submit=True):
-            st.markdown("#### Submit an Expense Claim")
-            date = eth_date_input("Date", key="exp_date")
-            plate = st.selectbox("Vehicle", [""] + plates)
-            cat = st.selectbox("Category", EXPENSE_CATEGORIES)
-            desc = st.text_input("Description *")
-            amount = st.number_input("Amount (ETB) *", min_value=0.0, step=10.0, format="%.2f")
-            receipt = st.text_input("Receipt # (optional)")
-            if st.form_submit_button("Submit Claim", type="primary", use_container_width=True):
-                if not desc or amount <= 0:
-                    st.error("Enter description and amount.")
-                else:
-                    write_row("Expenses", [date, plate, my_name, cat, desc, amount,
-                                           receipt, "Pending", "", ""])
-                    audit(my_name, "Submit expense", "Expenses", "", f"{cat}: {amount:,.0f} ETB")
-                    flash(f"Expense claim submitted: {etb(amount)}")
-
-    else:
-        st.markdown("#### My Recent Trips")
-        if my_trips.empty:
-            st.info("No trips logged under your name yet.")
-        else:
-            for r in my_trips.sort_values("Date", ascending=False).head(20).itertuples():
-                ap = str(r.Approval_Status).lower()
-                cls = "ok" if ap == "approved" else ("danger" if ap == "rejected" else "warn")
-                bcls = "badge-ok" if ap == "approved" else ("badge-high" if ap == "rejected" else "badge-med")
-                date_str = eth_fmt(r.Date) if pd.notna(r.Date) else ""
-                st.markdown(
-                    f'<div class="ops-card {cls}">'
-                    f'<div style="display:flex;justify-content:space-between;align-items:center;">'
-                    f'<strong>{r.Plate} · {r.From} → {r.To}</strong>'
-                    f'<span class="badge {bcls}">{r.Approval_Status or r.Status}</span></div>'
-                    f'<div style="color:#94A3B8;font-size:.8rem;margin-top:4px;">'
-                    f'🗓️ {date_str} · {r.Distance:,.0f} km · {r.Cargo or "No cargo"}</div></div>',
-                    unsafe_allow_html=True,
-                )
+        kpi_card("Lifetime Trips", str(my_approved), "Approved total")
 
     # Notifications
-    notifs = d.get("Notifications", pd.DataFrame())
-    my_notifs = notifs[notifs["To_User"].str.lower() == my_name.lower()] if not notifs.empty else pd.DataFrame()
-    unread = my_notifs[my_notifs["Read_Status"].str.lower() == "unread"] if not my_notifs.empty else pd.DataFrame()
+    my_notifs = (notifs[notifs["To_User"].str.lower() == my_name.lower()]
+                 if not notifs.empty else pd.DataFrame())
+    unread = (my_notifs[my_notifs["Read_Status"].str.lower() == "unread"]
+              if not my_notifs.empty else pd.DataFrame())
     if not unread.empty:
         st.markdown("#### 🔔 Notifications")
         for r in unread.head(5).itertuples():
@@ -1101,9 +926,160 @@ def driver_portal(d, user):
                 f'<div style="color:#CBD5E1;font-size:.85rem;margin-top:4px;">{r.Message}</div></div>',
                 unsafe_allow_html=True,
             )
+        if st.button("✓ Mark all as read", use_container_width=True):
+            for r in unread.itertuples():
+                update_cells("Notifications", int(r.row_id), {"Read_Status": "Read"})
+            flash("Notifications cleared.")
+
+def _drv_trips(d, user):
+    veh, trips = d["Vehicles"], d["Trips"]
+    plates = veh["Plate"].tolist()
+    my_name = user["name"]
+    my_plate = user.get("plate") or ""
+
+    st.markdown("#### ➕ Request a Trip")
+    if not plates:
+        st.warning("Ask your manager to add vehicles first.")
+        return
+    with st.form("mob_req", clear_on_submit=True):
+        plate = st.selectbox("Vehicle", plates,
+                             index=plates.index(my_plate) if my_plate in plates else 0)
+        date = eth_date_input("Trip Date", key="mob_req_date")
+        frm = st.text_input("From *", placeholder="e.g. Addis Ababa")
+        to = st.text_input("To *", placeholder="e.g. Hawassa")
+        cargo = st.text_input("Cargo / Purpose")
+        if st.form_submit_button("Send Trip Request", type="primary", use_container_width=True):
+            if not frm or not to:
+                st.error("Enter both From and To.")
+            else:
+                sk = float(d["odo"].get(plate, 0))
+                write_row("Trips", [date, plate, my_name, frm, to, sk, "", 0, cargo, 0,
+                                    "Requested", my_name, "Pending", "", "", dt.date.today()])
+                audit(my_name, "Request trip", "Trips", "", f"{frm} → {to}")
+                flash(f"Request sent! {frm} → {to} pending approval.")
+
+    st.markdown("#### 🏁 Close an Approved Trip")
+    my_trips = trips[trips["Driver"].str.lower() == my_name.lower()] if not trips.empty else pd.DataFrame()
+    my_open = my_trips[(my_trips["Approval_Status"].str.lower() == "approved") &
+                       (my_trips["Status"].str.lower() != "completed")] if not my_trips.empty else pd.DataFrame()
+    if my_open.empty:
+        st.info("No approved open trips to close.")
+    else:
+        for r in my_open.itertuples():
+            with st.container(border=True):
+                st.markdown(f"**{r.Plate}** · {r.From} → {r.To}")
+                st.caption(f"Start km: {r.Start_Km:,.0f} · Cargo: {r.Cargo or '–'}")
+                with st.form(f"mob_close_{r.row_id}"):
+                    ek = st.number_input("End Odometer (km)", min_value=0.0, step=1.0,
+                                         format="%.0f",
+                                         value=float(max(r.Start_Km, d["odo"].get(r.Plate, 0))))
+                    if st.form_submit_button("Mark Completed", type="primary", use_container_width=True):
+                        if ek <= r.Start_Km:
+                            st.error("End km must be greater than Start km.")
+                        else:
+                            update_cells("Trips", int(r.row_id), {
+                                "End_Km": ek, "Distance": ek - r.Start_Km, "Status": "Completed",
+                            })
+                            vrow = veh[veh["Plate"] == r.Plate]
+                            if not vrow.empty and ek > vrow.iloc[0]["Odometer"]:
+                                update_cells("Vehicles", int(vrow.iloc[0]["row_id"]), {"Odometer": ek})
+                            audit(my_name, "Close trip", "Trips", r.row_id,
+                                  f"{ek - r.Start_Km:,.0f} km")
+                            flash(f"Trip completed: {ek - r.Start_Km:,.0f} km logged.")
+
+def _drv_fuel(d, user):
+    veh = d["Vehicles"]
+    plates = veh["Plate"].tolist()
+    my_name = user["name"]
+    my_plate = user.get("plate") or ""
+    if not plates:
+        st.warning("Ask your manager to add vehicles first.")
+        return
+    with st.form("mob_fuel", clear_on_submit=True):
+        st.markdown("#### ⛽ Log Fuel Fill-Up")
+        plate = st.selectbox("Vehicle", plates,
+                             index=plates.index(my_plate) if my_plate in plates else 0)
+        date = eth_date_input("Date", key="mob_fuel_date")
+        liters = st.number_input("Liters Filled", min_value=0.0, step=1.0, format="%.1f")
+        price = st.number_input("Price per Liter (ETB)", min_value=0.0, step=0.5, format="%.2f")
+        odo = st.number_input("Current Odometer (km)", min_value=0.0, step=1.0, format="%.0f",
+                              value=float(d["odo"].get(my_plate or (plates[0] if plates else ""), 0)))
+        station = st.text_input("Station Name")
+        full = st.checkbox("Full Tank?", value=True)
+        if st.form_submit_button("Save Fuel Log", type="primary", use_container_width=True):
+            if liters <= 0 or price <= 0:
+                st.error("Enter liters and price.")
+            else:
+                write_row("Fuel_Log", [date, plate, my_name, liters, price,
+                                       round(liters * price, 2), odo, station,
+                                       "Yes" if full else "No", "Mobile entry"])
+                vrow = veh[veh["Plate"] == plate]
+                if not vrow.empty and odo > vrow.iloc[0]["Odometer"]:
+                    update_cells("Vehicles", int(vrow.iloc[0]["row_id"]), {"Odometer": odo})
+                audit(my_name, "Log fuel", "Fuel_Log", "", f"{plate}: {liters:g} L")
+                flash(f"Saved: {liters:g} L ({etb(liters * price)})")
+
+def _drv_expense(d, user):
+    veh = d["Vehicles"]
+    plates = veh["Plate"].tolist()
+    my_name = user["name"]
+    with st.form("mob_exp", clear_on_submit=True):
+        st.markdown("#### 💰 Submit an Expense Claim")
+        date = eth_date_input("Date", key="exp_date")
+        plate = st.selectbox("Vehicle", [""] + plates)
+        cat = st.selectbox("Category", EXPENSE_CATEGORIES)
+        desc = st.text_input("Description *")
+        amount = st.number_input("Amount (ETB) *", min_value=0.0, step=10.0, format="%.2f")
+        receipt = st.text_input("Receipt # (optional)")
+        if st.form_submit_button("Submit Claim", type="primary", use_container_width=True):
+            if not desc or amount <= 0:
+                st.error("Enter description and amount.")
+            else:
+                write_row("Expenses", [date, plate, my_name, cat, desc, amount,
+                                       receipt, "Pending", "", ""])
+                audit(my_name, "Submit expense", "Expenses", "", f"{cat}: {amount:,.0f} ETB")
+                flash(f"Expense claim submitted: {etb(amount)}")
+
+def _drv_history(d, user):
+    my_name = user["name"]
+    trips = d["Trips"]
+    my_trips = trips[trips["Driver"].str.lower() == my_name.lower()] if not trips.empty else pd.DataFrame()
+    st.markdown("#### 📋 My Recent Trips")
+    if my_trips.empty:
+        st.info("No trips logged under your name yet.")
+        return
+    for r in my_trips.sort_values("Date", ascending=False).head(20).itertuples():
+        ap = str(r.Approval_Status).lower()
+        cls = "ok" if ap == "approved" else ("danger" if ap == "rejected" else "warn")
+        bcls = "badge-ok" if ap == "approved" else ("badge-high" if ap == "rejected" else "badge-med")
+        date_str = eth_fmt(r.Date) if pd.notna(r.Date) else ""
+        st.markdown(
+            f'<div class="ops-card {cls}">'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;">'
+            f'<strong>{r.Plate} · {r.From} → {r.To}</strong>'
+            f'<span class="badge {bcls}">{r.Approval_Status or r.Status}</span></div>'
+            f'<div style="color:#94A3B8;font-size:.8rem;margin-top:4px;">'
+            f'🗓️ {date_str} · {r.Distance:,.0f} km · {r.Cargo or "No cargo"}</div></div>',
+            unsafe_allow_html=True,
+        )
+
+def driver_portal(d, user):
+    _driver_header(d, user)
+    tab = st.radio("Navigation", DRIVER_TABS, horizontal=True,
+                   label_visibility="collapsed", key="drv_tab")
+    if tab == "🏠 Home":
+        _drv_home(d, user)
+    elif tab == "🛣️ Trips":
+        _drv_trips(d, user)
+    elif tab == "⛽ Fuel":
+        _drv_fuel(d, user)
+    elif tab == "💰 Expense":
+        _drv_expense(d, user)
+    else:
+        _drv_history(d, user)
 
 # ---------------------------------------------------------------------------
-# MANAGER: Dashboard
+# MANAGER: Dashboard (with tabs)
 # ---------------------------------------------------------------------------
 def page_dashboard(d, start, end):
     veh, fuel, mnt, trips = d["Vehicles"], d["Fuel_Log"], d["Maintenance"], d["Trips"]
@@ -1112,116 +1088,174 @@ def page_dashboard(d, start, end):
     t = in_period(trips, "Date", start, end)
     approved_t = t[t["Approval_Status"].str.lower() != "rejected"] if not t.empty else t
 
+    # Previous period for deltas
+    p_start, p_end = prev_period(start, end)
+    pf = in_period(fuel, "Date", p_start, p_end)
+    pm = in_period(mnt, "Date", p_start, p_end)
+    pt = in_period(trips, "Date", p_start, p_end)
+    p_approved_t = pt[pt["Approval_Status"].str.lower() != "rejected"] if not pt.empty else pt
+
     fuel_cost = f["Total"].sum()
     maint_cost = m["Cost"].sum()
     revenue = approved_t["Revenue"].sum()
     net = revenue - fuel_cost - maint_cost
     km = approved_t["Distance"].sum()
     eff = fuel_efficiency(f)
-    avg_kmpl = eff["KmPerL"].mean()
+    avg_kmpl = eff["KmPerL"].mean() if not eff.empty else float("nan")
     anoms = detect_fuel_anomalies(f, veh)
     pending_reqs = int((trips["Approval_Status"].str.lower() == "pending").sum()) if not trips.empty else 0
 
-    k = st.columns(5)
-    with k[0]:
-        kpi_card("Active Fleet", str(int((veh["Status"].str.lower() != "inactive").sum()) if not veh.empty else 0),
-                 f"{len(d['Drivers'])} drivers")
-    with k[1]:
-        kpi_card("Fuel Spend", etb(fuel_cost), f"{f['Liters'].sum():,.0f} L pumped", "kpi-accent")
-    with k[2]:
-        kpi_card("Maintenance", etb(maint_cost), f"{len(m)} logs")
-    with k[3]:
-        kpi_card("Revenue", etb(revenue), f"{km:,.0f} km driven", "kpi-green")
-    with k[4]:
-        kpi_card("Net Margin", etb(net), "Rev − Fuel − Maint.",
-                 "kpi-green" if net >= 0 else "kpi-red")
+    # Sparkline data: monthly totals across all time
+    monthly_fuel = (fuel.groupby(fuel["Date"].dt.to_period("M"))["Total"].sum().values
+                    if not fuel.empty and fuel["Date"].notna().any() else [])
+    monthly_rev = (trips[trips["Approval_Status"].str.lower() != "rejected"]
+                   .groupby(trips["Date"].dt.to_period("M"))["Revenue"].sum().values
+                   if not trips.empty and trips["Date"].notna().any() else [])
 
-    k2 = st.columns(4)
-    with k2[0]:
-        kpi_card("Avg Economy", f"{avg_kmpl:.2f} km/L" if pd.notna(avg_kmpl) else "–", "Full-tank intervals")
-    with k2[1]:
-        kpi_card("Cost / km", f"ETB {(fuel_cost + maint_cost) / km:,.2f}" if km > 0 else "–",
-                 "Fuel + Maintenance")
-    with k2[2]:
-        kpi_card("Pending Trips", str(pending_reqs), "Need approval",
-                 "kpi-amber" if pending_reqs else "")
-    with k2[3]:
-        kpi_card("Fuel Flags", str(len(anoms)), "Overfill / odd km/L",
-                 "kpi-red" if len(anoms) else "kpi-green")
+    tab_fleet, tab_finance, tab_compliance = st.tabs(["🚛 Fleet", "💰 Finance", "✅ Compliance"])
 
-    # Health scores
-    st.markdown("#### 🏥 Fleet Health")
-    today = dt.date.today()
-    if not veh.empty:
-        cols = st.columns(min(3, len(veh)))
-        for i, r in enumerate(veh.itertuples()):
-            score, reasons = vehicle_health(r, d["odo"].get(r.Plate, r.Odometer), fuel, mnt, today)
-            cls, bcls, label = health_badge(score)
-            with cols[i % len(cols)]:
-                reasons_html = "".join([f"<div>• {x}</div>" for x in reasons[:2]]) if reasons else \
-                               '<div>✓ All systems healthy</div>'
+    with tab_fleet:
+        k = st.columns(4)
+        with k[0]:
+            active = int((veh["Status"].str.lower() != "inactive").sum()) if not veh.empty else 0
+            kpi_card("Active Fleet", str(active), f"{len(d['Drivers'])} drivers")
+        with k[1]:
+            kpi_card("Avg Economy",
+                     f"{avg_kmpl:.2f} km/L" if pd.notna(avg_kmpl) else "–",
+                     "Full-tank intervals")
+        with k[2]:
+            kpi_card("Fuel Flags", str(len(anoms)), "Overfill / odd km/L",
+                     "kpi-red" if len(anoms) else "kpi-green")
+        with k[3]:
+            kpi_card("Pending Trips", str(pending_reqs), "Need approval",
+                     "kpi-amber" if pending_reqs else "")
+
+        st.markdown("#### 🏥 Fleet Health")
+        today = dt.date.today()
+        if not veh.empty:
+            cols = st.columns(min(3, len(veh)))
+            for i, r in enumerate(veh.itertuples()):
+                score, reasons = vehicle_health(r, d["odo"].get(r.Plate, r.Odometer),
+                                                 fuel, mnt, today)
+                cls, bcls, label = health_badge(score)
+                with cols[i % len(cols)]:
+                    reasons_html = ("".join([f"<div>• {x}</div>" for x in reasons[:2]])
+                                    if reasons else "<div>✓ All systems healthy</div>")
+                    st.markdown(
+                        f'<div class="ops-card {cls}">'
+                        f'<div style="display:flex;justify-content:space-between;align-items:center;">'
+                        f'<strong style="font-size:1.05rem;">🚛 {r.Plate}</strong>'
+                        f'<span class="badge {bcls}">{score} · {label}</span></div>'
+                        f'<div style="color:#94A3B8;font-size:.78rem;margin-top:6px;">{reasons_html}</div>'
+                        f'</div>', unsafe_allow_html=True,
+                    )
+
+        a = alerts(d)
+        st.markdown("#### ⚠️ Action Center")
+        if a.empty:
+            st.markdown('<div class="ops-card ok"><strong>All clear.</strong> '
+                        'Documents valid, stock healthy, no fuel anomalies.</div>',
+                        unsafe_allow_html=True)
+        else:
+            for r in a.head(10).itertuples():
+                cls = "danger" if r.Severity == "HIGH" else "warn"
+                bcls = "badge-high" if r.Severity == "HIGH" else "badge-med"
                 st.markdown(
                     f'<div class="ops-card {cls}">'
                     f'<div style="display:flex;justify-content:space-between;align-items:center;">'
-                    f'<strong style="font-size:1.05rem;">🚛 {r.Plate}</strong>'
-                    f'<span class="badge {bcls}">{score} · {label}</span></div>'
-                    f'<div style="color:#94A3B8;font-size:.78rem;margin-top:6px;">{reasons_html}</div>'
-                    f'</div>',
+                    f'<strong>{r.Who} — {r.Item}</strong>'
+                    f'<span class="badge {bcls}">{r.Severity}</span></div>'
+                    f'<div style="color:#94A3B8;font-size:.82rem;margin-top:3px;">{r.Detail}</div></div>',
                     unsafe_allow_html=True,
                 )
 
-    # Alerts
-    a = alerts(d)
-    st.markdown("#### ⚠️ Action Center")
-    if a.empty:
-        st.markdown('<div class="ops-card ok"><strong>All clear.</strong> Documents valid, stock healthy, no fuel anomalies detected.</div>',
-                    unsafe_allow_html=True)
-    else:
-        for r in a.head(10).itertuples():
-            cls = "danger" if r.Severity == "HIGH" else "warn"
-            bcls = "badge-high" if r.Severity == "HIGH" else "badge-med"
-            st.markdown(
-                f'<div class="ops-card {cls}">'
-                f'<div style="display:flex;justify-content:space-between;align-items:center;">'
-                f'<strong>{r.Who} — {r.Item}</strong><span class="badge {bcls}">{r.Severity}</span></div>'
-                f'<div style="color:#94A3B8;font-size:.82rem;margin-top:3px;">{r.Detail}</div></div>',
-                unsafe_allow_html=True,
-            )
+    with tab_finance:
+        k = st.columns(5)
+        with k[0]:
+            kpi_card("Fuel Spend", etb(fuel_cost),
+                     f"{f['Liters'].sum():,.0f} L pumped", "kpi-accent",
+                     delta=kpi_delta(fuel_cost, pf["Total"].sum()),
+                     spark=list(monthly_fuel))
+        with k[1]:
+            kpi_card("Maintenance", etb(maint_cost), f"{len(m)} logs",
+                     delta=kpi_delta(maint_cost, pm["Cost"].sum()))
+        with k[2]:
+            kpi_card("Revenue", etb(revenue), f"{km:,.0f} km driven", "kpi-green",
+                     delta=kpi_delta(revenue, p_approved_t["Revenue"].sum()),
+                     spark=list(monthly_rev))
+        with k[3]:
+            kpi_card("Net Margin", etb(net), "Rev − Fuel − Maint.",
+                     "kpi-green" if net >= 0 else "kpi-red",
+                     delta=kpi_delta(net,
+                                     p_approved_t["Revenue"].sum()
+                                     - pf["Total"].sum() - pm["Cost"].sum()))
+        with k[4]:
+            kpi_card("Cost / km",
+                     f"ETB {(fuel_cost + maint_cost) / km:,.2f}" if km > 0 else "–",
+                     "Fuel + Maint.")
 
-    if HAS_PLOTLY:
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown("#### Running Cost by Vehicle")
-            cost = pd.concat([
-                f.groupby("Plate")["Total"].sum().rename("Fuel"),
-                m.groupby("Plate")["Cost"].sum().rename("Maintenance"),
-            ], axis=1).fillna(0)
-            if cost.empty:
-                st.info("No cost records in this period.")
-            else:
-                fig = px.bar(
-                    cost.reset_index().melt("Plate", var_name="Type", value_name="ETB"),
-                    x="Plate", y="ETB", color="Type", barmode="stack",
-                    color_discrete_map={"Fuel": "#38BDF8", "Maintenance": "#FBBF24"},
-                )
-                st.plotly_chart(style_plotly(fig), use_container_width=True)
-        with c2:
-            st.markdown("#### Monthly Spend Trend")
-            parts = []
-            if not f.empty:
-                parts.append(f.assign(M=f["Date"].dt.to_period("M").astype(str),
-                                      V=f["Total"], T="Fuel")[["M", "V", "T"]])
-            if not m.empty:
-                parts.append(m.assign(M=m["Date"].dt.to_period("M").astype(str),
-                                      V=m["Cost"], T="Maintenance")[["M", "V", "T"]])
-            if parts:
-                mm = pd.concat(parts).groupby(["M", "T"], as_index=False)["V"].sum()
-                fig = px.bar(mm, x="M", y="V", color="T", barmode="stack",
-                             labels={"M": "Month", "V": "ETB"},
-                             color_discrete_map={"Fuel": "#38BDF8", "Maintenance": "#FBBF24"})
-                st.plotly_chart(style_plotly(fig), use_container_width=True)
-            else:
-                st.info("No cost records in this period.")
+        if HAS_PLOTLY:
+            c1, c2 = st.columns(2)
+            with c1:
+                st.markdown("#### Running Cost by Vehicle")
+                cost = pd.concat([
+                    f.groupby("Plate")["Total"].sum().rename("Fuel"),
+                    m.groupby("Plate")["Cost"].sum().rename("Maintenance"),
+                ], axis=1).fillna(0)
+                if cost.empty:
+                    st.info("No cost records in this period.")
+                else:
+                    fig = px.bar(
+                        cost.reset_index().melt("Plate", var_name="Type", value_name="ETB"),
+                        x="Plate", y="ETB", color="Type", barmode="stack",
+                        color_discrete_map={"Fuel": "#006DFF", "Maintenance": "#F59E0B"},
+                    )
+                    st.plotly_chart(style_plotly(fig), use_container_width=True)
+            with c2:
+                st.markdown("#### Monthly Spend Trend")
+                parts = []
+                if not f.empty and f["Date"].notna().any():
+                    parts.append(f.assign(M=f["Date"].dt.to_period("M").astype(str),
+                                          V=f["Total"], T="Fuel")[["M", "V", "T"]])
+                if not m.empty and m["Date"].notna().any():
+                    parts.append(m.assign(M=m["Date"].dt.to_period("M").astype(str),
+                                          V=m["Cost"], T="Maintenance")[["M", "V", "T"]])
+                if parts:
+                    mm = pd.concat(parts).groupby(["M", "T"], as_index=False)["V"].sum()
+                    fig = px.bar(mm, x="M", y="V", color="T", barmode="stack",
+                                 labels={"M": "Month", "V": "ETB"},
+                                 color_discrete_map={"Fuel": "#006DFF", "Maintenance": "#F59E0B"})
+                    st.plotly_chart(style_plotly(fig), use_container_width=True)
+                else:
+                    st.info("No cost records in this period.")
+
+    with tab_compliance:
+        st.markdown("#### 📅 Upcoming Expiries (next 60 days)")
+        comp_rows = []
+        today_ts = pd.Timestamp(dt.date.today())
+        for r in veh.itertuples():
+            for col, label in [("Insurance_Expiry", "Insurance"),
+                                ("Inspection_Expiry", "Inspection"),
+                                ("Next_Service_Date", "Service")]:
+                v = r[col] if hasattr(r, col) else None
+                if pd.notna(v):
+                    days = (v - today_ts).days
+                    if days <= 60:
+                        comp_rows.append({"Vehicle": r.Plate, "Item": label,
+                                           "Due": eth_fmt(v), "Days": days,
+                                           "Status": "EXPIRED" if days < 0 else "SOON"})
+        for r in d["Drivers"].itertuples():
+            if pd.notna(r.License_Expiry):
+                days = (r.License_Expiry - today_ts).days
+                if days <= 60:
+                    comp_rows.append({"Vehicle": r.Driver_Name, "Item": "Licence",
+                                       "Due": eth_fmt(r.License_Expiry), "Days": days,
+                                       "Status": "EXPIRED" if days < 0 else "SOON"})
+        if comp_rows:
+            cdf = pd.DataFrame(comp_rows).sort_values("Days")
+            st.dataframe(cdf, hide_index=True, use_container_width=True)
+        else:
+            st.success("✅ All documents valid for the next 60 days.")
 
 # ---------------------------------------------------------------------------
 # MANAGER: Fuel
@@ -1259,7 +1293,7 @@ def page_fuel(d):
                                        round(liters * price, 2), odo, station,
                                        "Yes" if full else "No", notes])
                 if not vrow.empty and odo > vrow.iloc[0]["Odometer"]:
-                    update_cells("Vehicles", int(vrow.iloc[0]["_row"]), {"Odometer": odo})
+                    update_cells("Vehicles", int(vrow.iloc[0]["row_id"]), {"Odometer": odo})
                 flash(f"Saved: {plate} {liters:g} L = {etb(liters * price)}")
 
     st.markdown("#### 🚨 Fuel Anomaly Detection")
@@ -1309,9 +1343,9 @@ def page_maintenance(d):
                               value=float(d["odo"].get(plates[0], 0)))
         nxt_km = c7.number_input("Next service at (km)", min_value=0.0, step=500.0, format="%.0f")
         use_date = st.checkbox("Set next service date")
-        nxt_date = eth_date_input("Next service date",
-                                   default=dt.date.today() + dt.timedelta(days=180),
-                                   key="mgr_mnt_next") if use_date else ""
+        nxt_date = (eth_date_input("Next service date",
+                                    default=dt.date.today() + dt.timedelta(days=180),
+                                    key="mgr_mnt_next") if use_date else "")
         if st.form_submit_button("Save maintenance record", type="primary"):
             write_row("Maintenance", [date, plate, mtype, desc, cost, odo, vendor,
                                        nxt_km or "", nxt_date if use_date else ""])
@@ -1324,7 +1358,7 @@ def page_maintenance(d):
                     ch["Next_Service_Km"] = nxt_km
                 if use_date:
                     ch["Next_Service_Date"] = nxt_date
-                update_cells("Vehicles", int(p.iloc[0]["_row"]), ch)
+                update_cells("Vehicles", int(p.iloc[0]["row_id"]), ch)
             flash(f"Saved: {mtype} for {plate} ({etb(cost)})")
 
     if not mnt.empty:
@@ -1357,27 +1391,28 @@ def page_trips(d):
                     st.caption(f"Driver: {r.Driver or r.Requested_By} · "
                                f"Date: {eth_fmt(r.Date)} · Cargo: {r.Cargo or '–'}")
                     c1, c2, c3, c4 = st.columns([2, 2, 1, 1])
-                    approver = c1.text_input("Approved by", value="Manager", key=f"ab_{r._row}")
-                    note = c2.text_input("Note", key=f"an_{r._row}")
-                    if c3.button("Approve", key=f"ok_{r._row}", type="primary", use_container_width=True):
-                        update_cells("Trips", int(r._row), {
+                    approver = c1.text_input("Approved by", value="Manager", key=f"ab_{r.row_id}")
+                    note = c2.text_input("Note", key=f"an_{r.row_id}")
+                    if c3.button("Approve", key=f"ok_{r.row_id}", type="primary", use_container_width=True):
+                        update_cells("Trips", int(r.row_id), {
                             "Approval_Status": "Approved", "Status": "Approved",
                             "Approved_By": approver, "Approval_Note": note,
                         })
                         notify(r.Driver or r.Requested_By, "Trip Approved",
-                               f"Your trip {r.From} → {r.To} ({r.Plate}) has been approved. You can start driving.",
+                               f"Your trip {r.From} → {r.To} ({r.Plate}) has been approved.",
                                "success")
-                        audit("Manager", "Approve trip", "Trips", r._row, f"{r.From}→{r.To}")
+                        audit("Manager", "Approve trip", "Trips", r.row_id,
+                              f"{r.From}→{r.To}")
                         flash(f"Approved {r.From} → {r.To}")
-                    if c4.button("Reject", key=f"no_{r._row}", use_container_width=True):
-                        update_cells("Trips", int(r._row), {
+                    if c4.button("Reject", key=f"no_{r.row_id}", use_container_width=True):
+                        update_cells("Trips", int(r.row_id), {
                             "Approval_Status": "Rejected", "Status": "Cancelled",
                             "Approved_By": approver, "Approval_Note": note,
                         })
                         notify(r.Driver or r.Requested_By, "Trip Rejected",
-                               f"Your trip {r.From} → {r.To} was rejected. Note: {note or '—'}",
-                               "warning")
-                        audit("Manager", "Reject trip", "Trips", r._row, f"{r.From}→{r.To}")
+                               f"Your trip {r.From} → {r.To} was rejected.", "warning")
+                        audit("Manager", "Reject trip", "Trips", r.row_id,
+                              f"{r.From}→{r.To}")
                         flash(f"Rejected {r.From} → {r.To}")
 
     with tab2:
@@ -1406,7 +1441,7 @@ def page_trips(d):
                                     "Manager", "", dt.date.today()])
                 p = veh[veh["Plate"] == plate]
                 if not p.empty and ek > p.iloc[0]["Odometer"]:
-                    update_cells("Vehicles", int(p.iloc[0]["_row"]), {"Odometer": ek})
+                    update_cells("Vehicles", int(p.iloc[0]["row_id"]), {"Odometer": ek})
                 flash(f"Saved trip {frm} → {to} ({dist:,.0f} km)")
 
     with tab3:
@@ -1426,7 +1461,6 @@ def page_tyres(d):
     if not plates:
         st.info("Add a vehicle first (Fleet page).")
         return
-
     with st.form("tyre_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
         plate = c1.selectbox("Vehicle", plates)
@@ -1440,17 +1474,18 @@ def page_tyres(d):
         with c7:
             inst_date = eth_date_input("Installed date", key="tyre_inst_date")
         with c8:
-            inst_km = st.number_input("Installed at km", min_value=0.0, step=100.0, format="%.0f",
+            inst_km = st.number_input("Installed at km", min_value=0.0, step=100.0,
+                                      format="%.0f",
                                       value=float(d["odo"].get(plates[0], 0)))
         c9, c10 = st.columns(2)
-        tread = c9.number_input("Tread depth (mm)", min_value=0.0, max_value=30.0, value=12.0, step=0.5)
+        tread = c9.number_input("Tread depth (mm)", min_value=0.0, max_value=30.0,
+                                value=12.0, step=0.5)
         cost = c10.number_input("Cost (ETB)", min_value=0.0, step=100.0)
         notes = st.text_input("Notes")
         if st.form_submit_button("Save tyre", type="primary"):
             write_row("Tyres", [plate, pos, serial, brand, size, inst_date,
                                 inst_km, tread, status, cost, notes])
             flash(f"Saved tyre at {pos} for {plate}")
-
     if not tyres.empty:
         view = tyres.copy()
         view["Current_Km"] = view["Plate"].map(lambda p: d["odo"].get(p, 0.0))
@@ -1465,7 +1500,6 @@ def page_tyres(d):
 def page_parts(d):
     parts, usage, veh = d["Spare_Parts"], d["Parts_Usage"], d["Vehicles"]
     plates = veh["Plate"].tolist()
-
     t1, t2, t3 = st.tabs(["📦 Stock", "➖ Issue Part", "📋 History"])
     with t1:
         with st.form("part_form", clear_on_submit=True):
@@ -1489,7 +1523,7 @@ def page_parts(d):
                     if not existing.empty:
                         row = existing.iloc[0]
                         nq = float(row["Qty_On_Hand"]) + qty
-                        update_cells("Spare_Parts", int(row["_row"]), {
+                        update_cells("Spare_Parts", int(row["row_id"]), {
                             "Qty_On_Hand": nq,
                             "Unit_Cost": cost or row["Unit_Cost"],
                             "Min_Qty": min_qty,
@@ -1505,8 +1539,7 @@ def page_parts(d):
             sp["Stock_Value"] = sp["Qty_On_Hand"] * sp["Unit_Cost"]
             sp["Alert"] = sp.apply(
                 lambda r: "OUT" if r["Qty_On_Hand"] <= 0
-                else ("LOW" if r["Qty_On_Hand"] <= r["Min_Qty"] else "OK"), axis=1
-            )
+                else ("LOW" if r["Qty_On_Hand"] <= r["Min_Qty"] else "OK"), axis=1)
             kpi_card("Total Stock Value", etb(sp["Stock_Value"].sum()), f"{len(sp)} SKUs")
             st.dataframe(sp[["Part_Code", "Part_Name", "Category", "Qty_On_Hand",
                              "Min_Qty", "Unit", "Unit_Cost", "Stock_Value", "Alert"]],
@@ -1529,7 +1562,7 @@ def page_parts(d):
                     else:
                         write_row("Parts_Usage", [dt.date.today(), code, row["Part_Name"],
                                                    qty, plate, used_by, notes])
-                        update_cells("Spare_Parts", int(row["_row"]), {
+                        update_cells("Spare_Parts", int(row["row_id"]), {
                             "Qty_On_Hand": float(row["Qty_On_Hand"]) - qty,
                             "Last_Updated": dt.date.today(),
                         })
@@ -1547,7 +1580,6 @@ def page_expenses(d):
     if exp.empty:
         st.info("No expense claims yet.")
         return
-
     pending = exp[exp["Status"].str.lower() == "pending"]
     st.markdown(f"#### 💰 Pending Claims ({len(pending)})")
     if pending.empty:
@@ -1562,18 +1594,17 @@ def page_expenses(d):
                            f"Date: {eth_fmt(r.Date)} · Plate: {r.Plate or '–'}")
                 c1, c2, c3 = st.columns([2, 2, 1])
                 approver = c1.text_input("Approved by", value="Manager",
-                                          key=f"ex_ab_{r._row}")
-                note = c2.text_input("Note", key=f"ex_an_{r._row}")
-                if c3.button("Approve", key=f"ex_ok_{r._row}", type="primary",
+                                          key=f"ex_ab_{r.row_id}")
+                note = c2.text_input("Note", key=f"ex_an_{r.row_id}")
+                if c3.button("Approve", key=f"ex_ok_{r.row_id}", type="primary",
                              use_container_width=True):
-                    update_cells("Expenses", int(r._row), {
+                    update_cells("Expenses", int(r.row_id), {
                         "Status": "Approved", "Approved_By": approver, "Notes": note,
                     })
                     notify(r.Driver, "Expense Approved",
                            f"Your claim {r.Description} ({etb(r.Amount)}) has been approved.",
                            "success")
                     flash(f"Approved {r.Description} ({etb(r.Amount)})")
-
     st.markdown("#### All Expenses")
     h = exp.sort_values("Date", ascending=False).copy()
     h["Date_EC"] = h["Date"].map(eth_fmt)
@@ -1616,7 +1647,6 @@ def page_vehicles(d):
                 write_row("Vehicles", [plate, vtype, model, int(year), status, odo,
                                        tank, exp_kmpl, ins, insp, nxt or "", "", ""])
                 flash(f"Added {plate}")
-
     if not veh.empty:
         v = veh.copy()
         v["Current_Odo"] = v["Plate"].map(lambda p: d["odo"].get(p, 0.0))
@@ -1631,7 +1661,6 @@ def page_vehicles(d):
 def page_drivers(d):
     drv = d["Drivers"]
     plates = [""] + d["Vehicles"]["Plate"].tolist()
-
     st.markdown("#### 🧑‍✈️ Add Driver & Account")
     with st.form("drv_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
@@ -1660,12 +1689,11 @@ def page_drivers(d):
                 write_row("Drivers", [name, phone, lic, exp, status, plate,
                                        username, pin, role])
                 flash(f"Added {role}: {name} ({username})")
-
     if not drv.empty:
         st.markdown("#### All Users")
         dd = drv.copy()
         dd["Licence_EC"] = dd["License_Expiry"].map(eth_fmt)
-        dd["PIN"] = "••••"  # Mask PINs in display
+        dd["PIN"] = "••••"
         st.dataframe(dd[["Driver_Name", "Username", "Role", "Phone",
                          "Licence_EC", "Status", "Assigned_Plate"]],
                      hide_index=True, use_container_width=True)
@@ -1701,33 +1729,52 @@ def page_reports(d, start, end, period_label):
     rep = pd.DataFrame(rows)
     st.dataframe(rep, hide_index=True, use_container_width=True)
 
-    st.markdown("#### Driver Performance")
+    # Driver perf
     drv = d["Drivers"]
+    driver_df = pd.DataFrame()
     if not drv.empty and not trips.empty:
         drows = []
         for r in drv.itertuples():
             my_t = t[t["Driver"].str.lower() == r.Driver_Name.lower()] if not t.empty else t
             ok_t = my_t[my_t["Approval_Status"].str.lower() != "rejected"] if not my_t.empty else my_t
             anoms = detect_fuel_anomalies(f, d["Vehicles"])
-            my_an = anoms[anoms["Driver"].str.lower() == r.Driver_Name.lower()] if not anoms.empty else pd.DataFrame()
+            my_an = (anoms[anoms["Driver"].str.lower() == r.Driver_Name.lower()]
+                     if not anoms.empty else pd.DataFrame())
             drows.append({
                 "Driver": r.Driver_Name, "Trips": len(ok_t),
                 "Km": ok_t["Distance"].sum(),
                 "Revenue ETB": ok_t["Revenue"].sum(),
                 "Anomalies": len(my_an),
             })
-        st.dataframe(pd.DataFrame(drows), hide_index=True, use_container_width=True)
+        driver_df = pd.DataFrame(drows)
+        st.markdown("#### Driver Performance")
+        st.dataframe(driver_df, hide_index=True, use_container_width=True)
+
+    anoms = detect_fuel_anomalies(f, d["Vehicles"])
+    sp = d["Spare_Parts"]
+    low_sp = sp[sp["Qty_On_Hand"] <= sp["Min_Qty"]] if not sp.empty else pd.DataFrame()
 
     c1, c2 = st.columns(2)
     c1.download_button("⬇️ Download CSV", rep.to_csv(index=False).encode("utf-8"),
                        "fleet_report.csv", "text/csv", use_container_width=True)
     if HAS_REPORTLAB:
-        st.info("PDF export available — add reportlab-based function for full layout.")
+        kpis = [("Vehicles", len(plates)),
+                ("Total Km", f"{rep['Km'].sum():,.0f}"),
+                ("Fuel", etb(rep["Fuel ETB"].sum())),
+                ("Maint.", etb(rep["Maintenance ETB"].sum())),
+                ("Revenue", etb(rep["Revenue ETB"].sum())),
+                ("Net", etb(rep["Net ETB"].sum())),
+                ("Flags", len(anoms))]
+        pdf_bytes = build_pdf_report("Fleet Command Report", period_label, kpis,
+                                      rep, anoms, low_sp, driver_df)
+        c2.download_button("📄 Download PDF Report", pdf_bytes,
+                           f"fleet_report_{dt.date.today():%Y%m%d}.pdf",
+                           "application/pdf", type="primary", use_container_width=True)
     else:
         c2.warning("Add `reportlab` to requirements to enable PDF reports.")
 
 # ---------------------------------------------------------------------------
-# Manager: Notifications & Audit
+# MANAGER: Notifications & Audit
 # ---------------------------------------------------------------------------
 def page_notifications(d):
     notifs = d.get("Notifications", pd.DataFrame())
@@ -1773,23 +1820,16 @@ def main():
         f'  <div class="brand-left"><div class="logo-mark">{LOGO_SVG}</div>'
         f'    <div><div class="brand-title">FLEET <span>COMMAND</span></div>'
         f'    <div class="brand-sub">Fleet operations platform</div></div></div>'
-        f'  <div class="brand-right">'
-        f'    <span class="chip"><span class="live-dot"></span>{mode_lbl}</span>'
-        f'    <span class="chip">🗓️ {ec_today} EC</span>'
-        f'    <span class="chip">{user["name"]} · {user["role"]}</span>'
+        f'  <div class="brand-meta">'
+        f'    🗓️ {ec_today} EC · <b>{user["name"]}</b> ({user["role"]}) · {mode_lbl}'
         f'  </div>'
         f'</div>',
         unsafe_allow_html=True,
     )
 
     with st.sidebar:
-        initials = "".join(w[0] for w in str(user["name"]).split()[:2]).upper() or "U"
-        st.markdown(
-            f'<div class="side-user"><div class="avatar">{initials}</div>'
-            f'<div><div class="side-name">{user["name"]}</div>'
-            f'<div class="side-role">{user["role"]} · @{user["username"]}</div></div></div>',
-            unsafe_allow_html=True,
-        )
+        st.markdown(f"### 👤 {user['name']}")
+        st.caption(f"Role: **{user['role']}** · {user['username']}")
         st.divider()
         if st.button("🔄 Sync Data", use_container_width=True):
             load_all.clear()
@@ -1811,11 +1851,9 @@ def main():
     if user["role"].lower() == "driver":
         driver_portal(data, user)
     else:
-        PAGES = [
-            "📊 Dashboard", "⛽ Fuel", "🔧 Maint.", "🛣️ Trips", "🛞 Tyres",
-            "📦 Parts", "💰 Expenses", "🚛 Fleet", "🧑‍✈️ Drivers",
-            "🔔 Notifications", "📜 Audit", "📈 Reports",
-        ]
+        PAGES = ["📊 Dashboard", "⛽ Fuel", "🔧 Maint.", "🛣️ Trips", "🛞 Tyres",
+                 "📦 Parts", "💰 Expenses", "🚛 Fleet", "🧑‍✈️ Drivers",
+                 "🔔 Notifications", "📜 Audit", "📈 Reports"]
         page = st.radio("Page", PAGES, horizontal=True, key="page",
                         label_visibility="collapsed")
         if page == "📊 Dashboard":
@@ -1843,5 +1881,4 @@ def main():
         else:
             page_reports(data, start, end, opt)
 
-if __name__ == "__main__":
-    main()
+main()
