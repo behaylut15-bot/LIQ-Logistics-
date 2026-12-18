@@ -1,18 +1,12 @@
 """
-FLEET COMMAND v6.0 - Animated Delivery & Fleet Platform
-=======================================================
-Built for Furniture Delivery (7 Vehicles) - No revenue tracking.
-Fixes:
-  * Fixed assigned deliveries hidden (0.0 vs NaN GPS bug)
-  * Fixed Google Sheets column expansion limits
-  * Fixed PAGES tuple order
-  * Works even if GPS fails (status-driven state machine)
-Motion Graphics:
-  * Aurora background + shimmering gold brand bar
-  * Animated pulsing radar & driving truck SVG on active trips
-  * Shimmer sweep on primary buttons
-  * Slide-in notifications & staggered KPI card animations
-  * Animated route lines & hover glow cards
+FLEET COMMAND v6.1 - Google Maps Integration
+=============================================
+NEW:
+  * Driver "🧭 Navigate" button → opens Google Maps turn-by-turn
+  * Manager "🗺️ View on Google Maps" → opens at exact coords
+  * Manager "🛣️ View Full Route" → shows start→end route
+  * Optional GOOGLE_MAPS_API_KEY in secrets → real driving distance
+  * Falls back to straight-line (haversine) if no key
 """
 import base64
 import datetime as dt
@@ -25,6 +19,7 @@ import random
 import sqlite3
 import time
 from functools import lru_cache
+from urllib.parse import quote as url_quote
 
 import pandas as pd
 import streamlit as st
@@ -79,7 +74,7 @@ except Exception:
     HAS_GEOLOC = False
 
 st.set_page_config(
-    page_title="Fleet Command | Furniture Delivery",
+    page_title="Fleet Command | Delivery Platform",
     page_icon="🚚",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -92,7 +87,6 @@ BLACK_BG = "#090A0C"
 CARD_BLACK = "#111317"
 ELEVATED_BLACK = "#181B21"
 BORDER_DARK = "#262A33"
-
 SAGE_HEX = "#10B981"
 CASHMERE_HEX = "#D4AF37"
 STONE_HEX = "#9CA3AF"
@@ -102,57 +96,33 @@ RED_HEX = "#EF4444"
 BLUE_HEX = "#38BDF8"
 
 # ---------------------------------------------------------------------------
-# Motion Graphics CSS + Eleganza Theme
+# Google Maps API key (optional — enables real road distance)
+# ---------------------------------------------------------------------------
+GOOGLE_MAPS_API_KEY = None
+try:
+    GOOGLE_MAPS_API_KEY = st.secrets.get("GOOGLE_MAPS_API_KEY")
+except Exception:
+    pass
+HAS_GMAPS_KEY = bool(GOOGLE_MAPS_API_KEY)
+
+# ---------------------------------------------------------------------------
+# Motion Graphics CSS
 # ---------------------------------------------------------------------------
 st.markdown(f"""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
 
-@keyframes auroraMove {{
-    0% {{ background-position: 0% 50%; }}
-    50% {{ background-position: 100% 50%; }}
-    100% {{ background-position: 0% 50%; }}
-}}
-@keyframes slideUp {{
-    from {{ opacity: 0; transform: translateY(18px); }}
-    to {{ opacity: 1; transform: translateY(0); }}
-}}
-@keyframes slideInRight {{
-    from {{ opacity: 0; transform: translateX(30px); }}
-    to {{ opacity: 1; transform: translateX(0); }}
-}}
-@keyframes pulseGlow {{
-    0%, 100% {{ box-shadow: 0 0 0 0 rgba(16,185,129,0.45), 0 8px 24px rgba(0,0,0,0.45); }}
-    50% {{ box-shadow: 0 0 0 10px rgba(16,185,129,0), 0 8px 24px rgba(0,0,0,0.45); }}
-}}
-@keyframes goldPulse {{
-    0%, 100% {{ box-shadow: 0 0 0 0 rgba(212,175,55,0.5), 0 8px 24px rgba(0,0,0,0.45); }}
-    50% {{ box-shadow: 0 0 0 10px rgba(212,175,55,0), 0 8px 24px rgba(0,0,0,0.45); }}
-}}
-@keyframes shimmerSweep {{
-    0% {{ left: -100%; }}
-    100% {{ left: 200%; }}
-}}
-@keyframes radarRing {{
-    0% {{ transform: scale(0.6); opacity: 0.8; }}
-    100% {{ transform: scale(2.4); opacity: 0; }}
-}}
-@keyframes truckDrive {{
-    0%, 100% {{ transform: translateX(0); }}
-    50% {{ transform: translateX(8px); }}
-}}
-@keyframes dashMove {{
-    to {{ stroke-dashoffset: -24; }}
-}}
-@keyframes pulseDot {{
-    0%, 100% {{ opacity: 1; transform: scale(1); }}
-    50% {{ opacity: 0.4; transform: scale(0.82); }}
-}}
+@keyframes auroraMove {{ 0% {{ background-position: 0% 50%; }} 50% {{ background-position: 100% 50%; }} 100% {{ background-position: 0% 50%; }} }}
+@keyframes slideUp {{ from {{ opacity: 0; transform: translateY(18px); }} to {{ opacity: 1; transform: translateY(0); }} }}
+@keyframes slideInRight {{ from {{ opacity: 0; transform: translateX(30px); }} to {{ opacity: 1; transform: translateX(0); }} }}
+@keyframes pulseGlow {{ 0%, 100% {{ box-shadow: 0 0 0 0 rgba(16,185,129,0.45), 0 8px 24px rgba(0,0,0,0.45); }} 50% {{ box-shadow: 0 0 0 10px rgba(16,185,129,0), 0 8px 24px rgba(0,0,0,0.45); }} }}
+@keyframes goldPulse {{ 0%, 100% {{ box-shadow: 0 0 0 0 rgba(212,175,55,0.5), 0 8px 24px rgba(0,0,0,0.45); }} 50% {{ box-shadow: 0 0 0 10px rgba(212,175,55,0), 0 8px 24px rgba(0,0,0,0.45); }} }}
+@keyframes shimmerSweep {{ 0% {{ left: -100%; }} 100% {{ left: 200%; }} }}
+@keyframes radarRing {{ 0% {{ transform: scale(0.6); opacity: 0.8; }} 100% {{ transform: scale(2.4); opacity: 0; }} }}
+@keyframes truckDrive {{ 0%, 100% {{ transform: translateX(0); }} 50% {{ transform: translateX(8px); }} }}
+@keyframes pulseDot {{ 0%, 100% {{ opacity: 1; transform: scale(1); }} 50% {{ opacity: 0.4; transform: scale(0.82); }} }}
 
-html, body, [class*="css"] {{
-    font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
-    font-size: 13.5px !important;
-}}
+html, body, [class*="css"] {{ font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif; font-size: 13.5px !important; }}
 .stApp {{
     background: radial-gradient(circle at 20% 0%, #171B24 0%, #0C0F16 45%, {BLACK_BG} 100%) !important;
     background-size: 180% 180% !important;
@@ -164,7 +134,6 @@ footer, [data-testid="stDecoration"] {{ display: none !important; }}
 .block-container {{ padding-top: 1.2rem !important; padding-bottom: 3rem !important; max-width: 1560px; }}
 hr {{ border-color: {BORDER_DARK} !important; margin: 1.1rem 0 !important; }}
 
-/* Brand header with animated shimmer line */
 .brand-header {{
     position: relative; overflow: hidden;
     display: flex; align-items: center; justify-content: space-between;
@@ -189,11 +158,7 @@ hr {{ border-color: {BORDER_DARK} !important; margin: 1.1rem 0 !important; }}
     color: {IVORY_HEX} !important; letter-spacing: 3.2px; margin: 0 !important;
 }}
 .brand-title .accent {{ color: {CASHMERE_HEX}; font-size: 12px; letter-spacing: 3px; font-weight: 600; }}
-.brand-sub {{
-    font-size: 10.5px !important; color: {STONE_HEX};
-    letter-spacing: 1.8px; text-transform: uppercase;
-    margin-top: 4px; font-weight: 600;
-}}
+.brand-sub {{ font-size: 10.5px !important; color: {STONE_HEX}; letter-spacing: 1.8px; text-transform: uppercase; margin-top: 4px; font-weight: 600; }}
 .brand-date-pill {{
     background: rgba(212, 175, 55, 0.08);
     border: 1px solid rgba(212, 175, 55, 0.35);
@@ -201,87 +166,34 @@ hr {{ border-color: {BORDER_DARK} !important; margin: 1.1rem 0 !important; }}
     font-size: 11.5px !important; font-weight: 600; text-align: right;
 }}
 
-/* Metric cards */
 div[data-testid="stMetric"] {{
     background: linear-gradient(180deg, {ELEVATED_BLACK} 0%, {CARD_BLACK} 100%) !important;
     padding: 15px 18px; border-radius: 14px;
     border: 1px solid {BORDER_DARK};
     border-top: 2px solid rgba(212, 175, 55, 0.55);
     box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
-    transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+    transition: transform 0.22s ease, border-color 0.22s ease;
     animation: slideUp 0.4s ease-out both;
 }}
-div[data-testid="stMetric"]:hover {{
-    transform: translateY(-3px) scale(1.01);
-    border-color: rgba(212, 175, 55, 0.8);
-    box-shadow: 0 12px 28px rgba(212, 175, 55, 0.12);
-}}
-div[data-testid="stMetric"] label {{
-    color: {STONE_HEX} !important; font-size: 10.5px !important;
-    font-weight: 700 !important; text-transform: uppercase; letter-spacing: 0.9px;
-}}
-div[data-testid="stMetricValue"] {{
-    color: {IVORY_HEX} !important; font-size: 19px !important;
-    font-weight: 700 !important; font-variant-numeric: tabular-nums;
-}}
+div[data-testid="stMetric"]:hover {{ transform: translateY(-3px) scale(1.01); border-color: rgba(212, 175, 55, 0.8); }}
+div[data-testid="stMetric"] label {{ color: {STONE_HEX} !important; font-size: 10.5px !important; font-weight: 700 !important; text-transform: uppercase; letter-spacing: 0.9px; }}
+div[data-testid="stMetricValue"] {{ color: {IVORY_HEX} !important; font-size: 19px !important; font-weight: 700 !important; font-variant-numeric: tabular-nums; }}
 
-.stApp h3 {{
-    font-family: 'Cormorant Garamond', Georgia, serif !important;
-    font-size: 1.55rem !important; font-weight: 700 !important;
-    color: {IVORY_HEX}; padding-bottom: 6px;
-    border-bottom: 1px solid rgba(212,175,55,0.28);
-    margin-bottom: 0.8rem;
-}}
-section[data-testid="stSidebar"] h3 {{
-    font-family: 'Plus Jakarta Sans', sans-serif !important;
-    font-size: 10.5px !important; letter-spacing: 1.6px;
-    text-transform: uppercase; color: {STONE_HEX};
-    border-bottom: none; padding-bottom: 0;
-}}
+.stApp h3 {{ font-family: 'Cormorant Garamond', Georgia, serif !important; font-size: 1.55rem !important; font-weight: 700 !important; color: {IVORY_HEX}; padding-bottom: 6px; border-bottom: 1px solid rgba(212,175,55,0.28); margin-bottom: 0.8rem; }}
+section[data-testid="stSidebar"] h3 {{ font-family: 'Plus Jakarta Sans', sans-serif !important; font-size: 10.5px !important; letter-spacing: 1.6px; text-transform: uppercase; color: {STONE_HEX}; border-bottom: none; padding-bottom: 0; }}
 
-/* Tabs */
-div[data-baseweb="tab-list"] {{
-    gap: 6px !important; background: {CARD_BLACK} !important;
-    padding: 7px; border-radius: 12px;
-    border: 1px solid {BORDER_DARK}; flex-wrap: wrap;
-}}
-.stTabs [data-baseweb="tab"] {{
-    border-radius: 9px !important; padding: 8px 14px !important;
-    color: {STONE_HEX} !important; background-color: transparent !important;
-    font-weight: 500; font-size: 13px !important;
-    transition: all 0.18s ease;
-}}
-.stTabs [aria-selected="true"] {{
-    background: linear-gradient(135deg, rgba(212,175,55,0.22) 0%, rgba(212,175,55,0.06) 100%) !important;
-    color: {CASHMERE_HEX} !important; font-weight: 700 !important;
-    border: 1px solid rgba(212,175,55,0.65) !important;
-}}
+div[data-baseweb="tab-list"] {{ gap: 6px !important; background: {CARD_BLACK} !important; padding: 7px; border-radius: 12px; border: 1px solid {BORDER_DARK}; flex-wrap: wrap; }}
+.stTabs [data-baseweb="tab"] {{ border-radius: 9px !important; padding: 8px 14px !important; color: {STONE_HEX} !important; background-color: transparent !important; font-weight: 500; font-size: 13px !important; transition: all 0.18s ease; }}
+.stTabs [aria-selected="true"] {{ background: linear-gradient(135deg, rgba(212,175,55,0.22) 0%, rgba(212,175,55,0.06) 100%) !important; color: {CASHMERE_HEX} !important; font-weight: 700 !important; border: 1px solid rgba(212,175,55,0.65) !important; }}
 
-/* Radio nav */
 div[role="radiogroup"] {{ gap: 6px !important; flex-wrap: wrap !important; }}
-div[role="radiogroup"] label {{
-    background: {CARD_BLACK} !important; border: 1px solid {BORDER_DARK} !important;
-    border-radius: 9px !important; padding: 7px 13px !important; margin: 0 !important;
-    transition: all 0.16s ease;
-}}
+div[role="radiogroup"] label {{ background: {CARD_BLACK} !important; border: 1px solid {BORDER_DARK} !important; border-radius: 9px !important; padding: 7px 13px !important; margin: 0 !important; transition: all 0.16s ease; }}
 div[role="radiogroup"] label:hover {{ transform: translateY(-1px); border-color: rgba(212,175,55,0.4) !important; }}
-div[role="radiogroup"] label:has(input:checked) {{
-    background: linear-gradient(135deg, rgba(212,175,55,0.20) 0%, rgba(212,175,55,0.06) 100%) !important;
-    border-color: rgba(212,175,55,0.65) !important;
-    color: {CASHMERE_HEX} !important; font-weight: 700 !important;
-}}
+div[role="radiogroup"] label:has(input:checked) {{ background: linear-gradient(135deg, rgba(212,175,55,0.20) 0%, rgba(212,175,55,0.06) 100%) !important; border-color: rgba(212,175,55,0.65) !important; color: {CASHMERE_HEX} !important; font-weight: 700 !important; }}
 div[role="radiogroup"] label p {{ font-size: 12.5px !important; margin: 0 !important; color: inherit !important; }}
 
-section[data-testid="stSidebar"] {{
-    background: linear-gradient(180deg, #0D0F13 0%, {BLACK_BG} 100%) !important;
-    border-right: 1px solid {BORDER_DARK};
-}}
-.user-badge {{
-    background: linear-gradient(135deg, rgba(212,175,55,0.14), rgba(24,27,33,0.9));
-    color: {IVORY_HEX}; padding: 12px; border-radius: 12px;
-    text-align: center; font-weight: 700; margin-bottom: 14px;
-    border: 1px solid rgba(212,175,55,0.45);
-}}
+section[data-testid="stSidebar"] {{ background: linear-gradient(180deg, #0D0F13 0%, {BLACK_BG} 100%) !important; border-right: 1px solid {BORDER_DARK}; }}
+.user-badge {{ background: linear-gradient(135deg, rgba(212,175,55,0.14), rgba(24,27,33,0.9)); color: {IVORY_HEX}; padding: 12px; border-radius: 12px; text-align: center; font-weight: 700; margin-bottom: 14px; border: 1px solid rgba(212,175,55,0.45); }}
 
 [data-testid="stDataFrame"] {{ border: 1px solid {BORDER_DARK}; border-radius: 12px; overflow: hidden; }}
 [data-testid="stPlotlyChart"] {{ background: {CARD_BLACK}; border: 1px solid {BORDER_DARK}; border-radius: 14px; padding: 8px 8px 0; }}
@@ -289,35 +201,17 @@ section[data-testid="stSidebar"] {{
 [data-testid="stExpander"] {{ background-color: {CARD_BLACK} !important; border: 1px solid {BORDER_DARK} !important; border-radius: 12px !important; }}
 [data-testid="stAlert"] {{ border-radius: 10px; }}
 
-div[data-baseweb="input"], div[data-baseweb="select"] > div, div[data-baseweb="textarea"] {{
-    background: {ELEVATED_BLACK} !important; border-color: {BORDER_DARK} !important; border-radius: 9px !important;
-}}
-div[data-baseweb="input"]:focus-within,
-div[data-baseweb="select"] > div:focus-within,
-div[data-baseweb="textarea"]:focus-within {{
-    border-color: {CASHMERE_HEX} !important; box-shadow: 0 0 0 3px rgba(212,175,55,0.18);
-}}
+div[data-baseweb="input"], div[data-baseweb="select"] > div, div[data-baseweb="textarea"] {{ background: {ELEVATED_BLACK} !important; border-color: {BORDER_DARK} !important; border-radius: 9px !important; }}
+div[data-baseweb="input"]:focus-within, div[data-baseweb="select"] > div:focus-within, div[data-baseweb="textarea"]:focus-within {{ border-color: {CASHMERE_HEX} !important; box-shadow: 0 0 0 3px rgba(212,175,55,0.18); }}
 
-/* Animated Shimmer Buttons */
-.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {{
+.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button, .stLinkButton > a {{
     position: relative; overflow: hidden;
     border-radius: 10px; font-weight: 700; min-height: 44px;
     transition: transform 0.18s ease, box-shadow 0.18s ease;
 }}
 .stButton > button:active {{ transform: scale(0.98); }}
-button[kind="primary"] {{
-    background: linear-gradient(135deg, #D4AF37 0%, #B89024 100%) !important;
-    color: {BLACK_BG} !important; font-weight: 800 !important;
-    border: none !important; border-radius: 10px !important;
-    box-shadow: 0 6px 20px rgba(212,175,55,0.28);
-    animation: goldPulse 2.6s infinite;
-}}
-button[kind="primary"]::after {{
-    content: ""; position: absolute; top: 0; left: -100%;
-    width: 60%; height: 100%;
-    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.35), transparent);
-    animation: shimmerSweep 2.8s infinite;
-}}
+button[kind="primary"] {{ background: linear-gradient(135deg, #D4AF37 0%, #B89024 100%) !important; color: {BLACK_BG} !important; font-weight: 800 !important; border: none !important; border-radius: 10px !important; box-shadow: 0 6px 20px rgba(212,175,55,0.28); animation: goldPulse 2.6s infinite; }}
+button[kind="primary"]::after {{ content: ""; position: absolute; top: 0; left: -100%; width: 60%; height: 100%; background: linear-gradient(90deg, transparent, rgba(255,255,255,0.35), transparent); animation: shimmerSweep 2.8s infinite; }}
 
 ::-webkit-scrollbar {{ width: 9px; height: 9px; }}
 ::-webkit-scrollbar-track {{ background: #0D0F13; }}
@@ -325,46 +219,15 @@ button[kind="primary"]::after {{
 ::-webkit-scrollbar-thumb:hover {{ background: {CASHMERE_HEX}; }}
 ::selection {{ background: rgba(212,175,55,0.35); color: {IVORY_HEX}; }}
 
-.erp-hero {{
-    display: flex; justify-content: space-between; align-items: center;
-    gap: 16px; flex-wrap: wrap;
-    background: linear-gradient(135deg, rgba(212,175,55,0.12), rgba(24,27,33,0.96));
-    border: 1px solid rgba(212,175,55,0.32);
-    border-radius: 16px; padding: 16px 22px; margin-bottom: 16px;
-    animation: slideUp 0.4s ease-out;
-}}
-.erp-hero-title {{
-    font-family: 'Cormorant Garamond', Georgia, serif;
-    font-size: 24px; font-weight: 700; letter-spacing: 2px; color: {IVORY_HEX};
-}}
+.erp-hero {{ display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; background: linear-gradient(135deg, rgba(212,175,55,0.12), rgba(24,27,33,0.96)); border: 1px solid rgba(212,175,55,0.32); border-radius: 16px; padding: 16px 22px; margin-bottom: 16px; animation: slideUp 0.4s ease-out; }}
+.erp-hero-title {{ font-family: 'Cormorant Garamond', Georgia, serif; font-size: 24px; font-weight: 700; letter-spacing: 2px; color: {IVORY_HEX}; }}
 .erp-hero-sub {{ font-size: 11px; letter-spacing: 1.6px; text-transform: uppercase; color: {STONE_HEX}; margin-top: 3px; }}
-.erp-pill {{
-    background: rgba(16,185,129,0.14); border: 1px solid rgba(16,185,129,0.5);
-    color: {SAGE_HEX}; border-radius: 999px;
-    padding: 4px 12px; font-size: 11px; font-weight: 700;
-}}
-.erp-section {{
-    display: flex; align-items: baseline; gap: 12px;
-    margin: 20px 0 10px; padding-left: 12px;
-    border-left: 3px solid {CASHMERE_HEX};
-    animation: slideUp 0.35s ease-out;
-}}
+.erp-pill {{ background: rgba(16,185,129,0.14); border: 1px solid rgba(16,185,129,0.5); color: {SAGE_HEX}; border-radius: 999px; padding: 4px 12px; font-size: 11px; font-weight: 700; }}
+.erp-section {{ display: flex; align-items: baseline; gap: 12px; margin: 20px 0 10px; padding-left: 12px; border-left: 3px solid {CASHMERE_HEX}; animation: slideUp 0.35s ease-out; }}
 .erp-section-title {{ font-size: 15px; font-weight: 700; color: {IVORY_HEX}; }}
 .erp-section-cap {{ font-size: 11.5px; color: {STONE_HEX}; }}
-
-.erp-kpis {{
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
-    gap: 12px; margin: 6px 0 14px;
-}}
-.erp-kpi {{
-    background: linear-gradient(180deg, {ELEVATED_BLACK} 0%, {CARD_BLACK} 100%);
-    border: 1px solid {BORDER_DARK};
-    border-top: 2px solid rgba(212,175,55,0.55);
-    border-radius: 14px; padding: 14px 16px;
-    box-shadow: 0 8px 20px rgba(0,0,0,0.45);
-    transition: transform 0.2s ease, border-color 0.2s ease;
-    animation: slideUp 0.4s ease-out both;
-}}
+.erp-kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); gap: 12px; margin: 6px 0 14px; }}
+.erp-kpi {{ background: linear-gradient(180deg, {ELEVATED_BLACK} 0%, {CARD_BLACK} 100%); border: 1px solid {BORDER_DARK}; border-top: 2px solid rgba(212,175,55,0.55); border-radius: 14px; padding: 14px 16px; box-shadow: 0 8px 20px rgba(0,0,0,0.45); transition: transform 0.2s ease; animation: slideUp 0.4s ease-out both; }}
 .erp-kpi:hover {{ transform: translateY(-3px); border-color: rgba(212,175,55,0.7); }}
 .erp-kpi.good {{ border-top-color: {SAGE_HEX}; }}
 .erp-kpi.warn {{ border-top-color: {AMBER_HEX}; }}
@@ -373,57 +236,26 @@ button[kind="primary"]::after {{
 .erp-kpi-label {{ font-size: 10.5px; font-weight: 700; letter-spacing: 0.9px; text-transform: uppercase; color: {STONE_HEX}; }}
 .erp-kpi-value {{ font-size: 22px; font-weight: 700; color: {IVORY_HEX}; margin-top: 6px; font-variant-numeric: tabular-nums; }}
 .erp-kpi-sub {{ font-size: 11.5px; color: {STONE_HEX}; margin-top: 4px; }}
-
-.erp-alert {{
-    display: flex; gap: 12px; align-items: flex-start;
-    background: {CARD_BLACK}; border: 1px solid {BORDER_DARK};
-    border-left: 4px solid {CASHMERE_HEX};
-    border-radius: 10px; padding: 10px 14px; margin-bottom: 8px;
-    animation: slideInRight 0.35s ease-out;
-}}
+.erp-alert {{ display: flex; gap: 12px; align-items: flex-start; background: {CARD_BLACK}; border: 1px solid {BORDER_DARK}; border-left: 4px solid {CASHMERE_HEX}; border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; animation: slideInRight 0.35s ease-out; }}
 .erp-alert.bad {{ border-left-color: {RED_HEX}; }}
 .erp-alert.warn {{ border-left-color: {AMBER_HEX}; }}
 .erp-alert.good {{ border-left-color: {SAGE_HEX}; }}
 .erp-alert b {{ color: {IVORY_HEX}; font-size: 13px; }}
 .erp-alert span {{ color: {STONE_HEX}; font-size: 12px; }}
 
-/* Driver animated delivery cards */
-.delivery-card-ready {{
-    position: relative; overflow: hidden;
-    background: linear-gradient(135deg, rgba(212,175,55,0.14), rgba(24,27,33,0.97));
-    border: 2px solid rgba(212,175,55,0.55);
-    border-radius: 18px; padding: 22px 24px; margin-bottom: 14px;
-    animation: slideUp 0.4s ease-out, goldPulse 3s infinite;
-}}
-.delivery-card-active {{
-    position: relative; overflow: hidden;
-    background: linear-gradient(135deg, rgba(16,185,129,0.16), rgba(24,27,33,0.97));
-    border: 2px solid rgba(16,185,129,0.65);
-    border-radius: 18px; padding: 22px 24px; margin-bottom: 14px;
-    animation: slideUp 0.4s ease-out, pulseGlow 2.2s infinite;
-}}
-.radar-wrap {{
-    position: absolute; right: 22px; top: 22px;
-    width: 64px; height: 64px; display: flex; align-items: center; justify-content: center;
-}}
-.radar-ring {{
-    position: absolute; width: 40px; height: 40px; border-radius: 50%;
-    border: 2px solid {SAGE_HEX}; opacity: 0;
-    animation: radarRing 2s infinite ease-out;
-}}
+.delivery-card-ready {{ position: relative; overflow: hidden; background: linear-gradient(135deg, rgba(212,175,55,0.14), rgba(24,27,33,0.97)); border: 2px solid rgba(212,175,55,0.55); border-radius: 18px; padding: 22px 24px; margin-bottom: 14px; animation: slideUp 0.4s ease-out, goldPulse 3s infinite; }}
+.delivery-card-active {{ position: relative; overflow: hidden; background: linear-gradient(135deg, rgba(16,185,129,0.16), rgba(24,27,33,0.97)); border: 2px solid rgba(16,185,129,0.65); border-radius: 18px; padding: 22px 24px; margin-bottom: 14px; animation: slideUp 0.4s ease-out, pulseGlow 2.2s infinite; }}
+.radar-wrap {{ position: absolute; right: 22px; top: 22px; width: 64px; height: 64px; display: flex; align-items: center; justify-content: center; }}
+.radar-ring {{ position: absolute; width: 40px; height: 40px; border-radius: 50%; border: 2px solid {SAGE_HEX}; opacity: 0; animation: radarRing 2s infinite ease-out; }}
 .radar-ring.delay {{ animation-delay: 1s; }}
 .truck-icon {{ font-size: 28px; animation: truckDrive 1.4s ease-in-out infinite; }}
-.live-dot {{
-    display: inline-block; width: 9px; height: 9px; border-radius: 50%;
-    background: {SAGE_HEX}; margin-right: 6px;
-    animation: pulseDot 1.2s infinite;
-}}
+.live-dot {{ display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: {SAGE_HEX}; margin-right: 6px; animation: pulseDot 1.2s infinite; }}
 
 @media (max-width: 768px) {{
     .block-container {{ padding: 0.75rem 0.7rem 3rem 0.7rem !important; }}
     .brand-title {{ font-size: 18px !important; letter-spacing: 2px; }}
     .brand-sub {{ display: none; }}
-    .stButton > button, .stFormSubmitButton > button {{ min-height: 58px !important; font-size: 17px !important; }}
+    .stButton > button, .stFormSubmitButton > button, .stLinkButton > a {{ min-height: 58px !important; font-size: 17px !important; }}
     div[role="radiogroup"] label {{ padding: 8px 10px !important; flex: 1 1 auto; justify-content: center; }}
 }}
 </style>
@@ -610,7 +442,84 @@ def eth_date_input(label, default=None, key=""):
 
 
 # ---------------------------------------------------------------------------
-# Map Helpers
+# Google Maps helpers (FREE tier — no API key needed)
+# ---------------------------------------------------------------------------
+def gmaps_view_url(lat, lng):
+    """Open Google Maps at a coordinate (works everywhere, no key)."""
+    try:
+        la, ln = float(lat), float(lng)
+        if la == 0 and ln == 0:
+            return None
+        return f"https://www.google.com/maps/search/?api=1&query={la:.6f},{ln:.6f}"
+    except Exception:
+        return None
+
+
+def gmaps_directions_url(origin=None, destination=None, dest_text=None):
+    """
+    origin/destination = (lat, lng) tuple.
+    OR dest_text = string address (Google Maps will geocode it for free).
+    Opens Google Maps app on phone → turn-by-turn navigation.
+    """
+    parts = ["https://www.google.com/maps/dir/?api=1"]
+    if origin:
+        try:
+            la, ln = float(origin[0]), float(origin[1])
+            if not (la == 0 and ln == 0):
+                parts.append(f"origin={la:.6f},{ln:.6f}")
+        except Exception:
+            pass
+    if destination:
+        try:
+            la, ln = float(destination[0]), float(destination[1])
+            if not (la == 0 and ln == 0):
+                parts.append(f"destination={la:.6f},{ln:.6f}")
+        except Exception:
+            pass
+    elif dest_text:
+        s = str(dest_text).strip()
+        if s:
+            parts.append(f"destination={url_quote(s)}")
+    parts.append("travelmode=driving")
+    return "&".join(parts)
+
+
+def google_directions_distance(origin, destination, api_key=None):
+    """REAL road distance via Google Directions API. Returns km or None."""
+    if not api_key:
+        return None
+    try:
+        import urllib.request
+        import urllib.parse
+        base = "https://maps.googleapis.com/maps/api/directions/json"
+        params = urllib.parse.urlencode({
+            "origin": f"{float(origin[0])},{float(origin[1])}",
+            "destination": f"{float(destination[0])},{float(destination[1])}",
+            "key": api_key,
+            "mode": "driving",
+        })
+        with urllib.request.urlopen(f"{base}?{params}", timeout=6) as resp:
+            data = json.loads(resp.read())
+        if data.get("status") == "OK" and data.get("routes"):
+            return data["routes"][0]["legs"][0]["distance"]["value"] / 1000.0
+    except Exception:
+        pass
+    return None
+
+
+def smart_distance(origin, destination, api_key=None):
+    """Try real road distance → fall back to haversine."""
+    if origin and destination and api_key:
+        d = google_directions_distance(origin, destination, api_key)
+        if d is not None and d > 0:
+            return d
+    if origin and destination:
+        return haversine_km(origin[0], origin[1], destination[0], destination[1])
+    return 0.0
+
+
+# ---------------------------------------------------------------------------
+# Map Helpers (Folium + haversine)
 # ---------------------------------------------------------------------------
 def haversine_km(lat1, lng1, lat2, lng2):
     try:
@@ -658,8 +567,7 @@ def route_map_simple(start, end, height=280, key_suffix=""):
     folium.PolyLine([start, end], color=CASHMERE_HEX, weight=3,
                     opacity=0.85, dash_array="6,6").add_to(m)
     try:
-        st_folium(m, use_container_width=True, height=height,
-                  key=f"rm_{key_suffix}")
+        st_folium(m, use_container_width=True, height=height, key=f"rm_{key_suffix}")
     except Exception:
         pass
 
@@ -702,7 +610,6 @@ def trip_trail_map(start, end, waypoints_df=None, current=None,
             zoom = 10
 
     m = folium.Map(location=center, zoom_start=zoom, height=height)
-
     if start is not None and not (start[0] == 0 and start[1] == 0):
         folium.Marker(start, popup="🟢 Start",
                       icon=folium.Icon(color="green", icon="play")).add_to(m)
@@ -728,10 +635,8 @@ def trip_trail_map(start, end, waypoints_df=None, current=None,
     if len(pts) > 1:
         folium.PolyLine(pts, color=CASHMERE_HEX, weight=3,
                         opacity=0.85, dash_array="6,6").add_to(m)
-
     try:
-        st_folium(m, use_container_width=True, height=height,
-                  key=f"trail_{key_suffix}")
+        st_folium(m, use_container_width=True, height=height, key=f"trail_{key_suffix}")
     except Exception:
         pass
 
@@ -741,10 +646,8 @@ def trip_trail_map(start, end, waypoints_df=None, current=None,
 # ---------------------------------------------------------------------------
 def erp_section(title, caption=""):
     cap = f'<span class="erp-section-cap">{caption}</span>' if caption else ""
-    st.markdown(
-        f'<div class="erp-section">'
-        f'<span class="erp-section-title">{title}</span>{cap}</div>',
-        unsafe_allow_html=True)
+    st.markdown(f'<div class="erp-section"><span class="erp-section-title">{title}</span>{cap}</div>',
+                unsafe_allow_html=True)
 
 
 def erp_kpi_html(items):
@@ -758,8 +661,7 @@ def erp_kpi_html(items):
             f'<div class="erp-kpi-label">{label}</div>'
             f'<div class="erp-kpi-value">{value}</div>'
             f'<div class="erp-kpi-sub">{sub}</div></div>')
-    st.markdown('<div class="erp-kpis">' + "".join(cells) + "</div>",
-                unsafe_allow_html=True)
+    st.markdown('<div class="erp-kpis">' + "".join(cells) + "</div>", unsafe_allow_html=True)
 
 
 def erp_alert_html(items):
@@ -820,8 +722,7 @@ def _frame(raw, title):
             df[c] = pd.to_datetime(df[c].replace("", pd.NA), errors="coerce")
     for c in df.columns:
         if c not in NUM_COLS[title] and c not in DATE_COLS[title] and c != "row_id":
-            df[c] = df[c].astype(str).str.strip().replace(
-                {"nan": "", "<NA>": "", "None": ""})
+            df[c] = df[c].astype(str).str.strip().replace({"nan": "", "<NA>": "", "None": ""})
     return df
 
 
@@ -834,13 +735,12 @@ def _frame_from_sqlite(df, title):
             df[c] = pd.to_datetime(df[c].replace("", pd.NA), errors="coerce")
     for c in df.columns:
         if c not in NUM_COLS[title] and c not in DATE_COLS[title] and c != "row_id":
-            df[c] = df[c].astype(str).str.strip().replace(
-                {"nan": "", "<NA>": "", "None": ""})
+            df[c] = df[c].astype(str).str.strip().replace({"nan": "", "<NA>": "", "None": ""})
     return df
 
 
 # ---------------------------------------------------------------------------
-# Backend (Sheets / SQLite)
+# Backend
 # ---------------------------------------------------------------------------
 def _has_gsheets():
     if not HAS_GS:
@@ -1085,7 +985,7 @@ def notify(to_user, title, message, ntype="info"):
 
 
 # ---------------------------------------------------------------------------
-# FIXED Trip State Helpers (0.0-safe + status-driven)
+# Trip State Helpers (0.0-safe + status-driven)
 # ---------------------------------------------------------------------------
 def _is_truthy_time(val):
     if val is None:
@@ -1099,50 +999,34 @@ def _is_truthy_time(val):
 
 
 def get_ready_to_start(trips, driver_name):
-    """Approved/Assigned tasks that have NOT started yet (status-driven)."""
     if trips.empty:
         return pd.DataFrame()
     mine = trips[trips["Driver"].str.lower() == driver_name.lower()]
     if mine.empty:
         return pd.DataFrame()
-
-    # Must be approved
     approved = mine[mine["Approval_Status"].str.lower() == "approved"]
     if approved.empty:
         return pd.DataFrame()
-
-    # Exclude already completed/cancelled/in-progress
     st_lower = approved["Status"].str.lower().fillna("")
     not_done = approved[~st_lower.isin(["completed", "cancelled", "in progress"])]
-
-    # Also exclude rows that already have Start_Time saved
     if not not_done.empty and "Start_Time" in not_done.columns:
         has_started = not_done["Start_Time"].apply(_is_truthy_time)
         not_done = not_done[~has_started]
-
     return not_done
 
 
 def get_in_progress(trips, driver_name=None):
-    """Trips that are currently ON THE WAY."""
     if trips.empty:
         return pd.DataFrame()
     d = trips if driver_name is None else \
         trips[trips["Driver"].str.lower() == driver_name.lower()]
     if d.empty:
         return pd.DataFrame()
-
     st_lower = d["Status"].str.lower().fillna("")
-
-    # Primary: Status == "in progress"
     mask_status = st_lower == "in progress"
-
-    # Secondary: Start_Time set and not completed/cancelled
     mask_time = pd.Series(False, index=d.index)
     if "Start_Time" in d.columns:
-        mask_time = d["Start_Time"].apply(_is_truthy_time) & \
-                    ~st_lower.isin(["completed", "cancelled"])
-
+        mask_time = d["Start_Time"].apply(_is_truthy_time) & ~st_lower.isin(["completed", "cancelled"])
     return d[mask_status | mask_time]
 
 
@@ -1212,8 +1096,7 @@ def detect_fuel_anomalies(fuel, vehicles, drop_pct=25.0, spike_pct=50.0):
             })
     out = pd.DataFrame(flags)
     if not out.empty:
-        out = out.sort_values(["Severity", "Date"],
-                              ascending=[True, False]).reset_index(drop=True)
+        out = out.sort_values(["Severity", "Date"], ascending=[True, False]).reset_index(drop=True)
     return out
 
 
@@ -1245,8 +1128,7 @@ def vehicle_health(v, odo, fuel_df, maint_df, today):
                 score -= 5; reasons.append(f"Below-expected ({p_eff:.2f})")
     if not fuel_df.empty:
         anoms = detect_fuel_anomalies(fuel_df, pd.DataFrame())
-        p_an = (anoms[anoms["Plate"] == v.Plate]
-                if not anoms.empty else pd.DataFrame())
+        p_an = (anoms[anoms["Plate"] == v.Plate] if not anoms.empty else pd.DataFrame())
         if len(p_an) > 0:
             score -= min(len(p_an) * 5, 15)
             reasons.append(f"{len(p_an)} fuel anomaly flag(s)")
@@ -1415,7 +1297,7 @@ def gate(d):
                 <div style="font-size:32px;">🚚</div>
                 <div>
                     <div class="brand-title">FLEET <span class="accent">COMMAND</span></div>
-                    <div class="brand-sub">Furniture Delivery Operations • Ethiopia</div>
+                    <div class="brand-sub">Furniture Delivery • Ethiopia</div>
                 </div>
             </div>
         </div>
@@ -1475,7 +1357,7 @@ def get_current_location():
 
 
 # ---------------------------------------------------------------------------
-# DRIVER PORTAL — Animated 2-Button Flow
+# DRIVER PORTAL — with Google Maps Navigate buttons
 # ---------------------------------------------------------------------------
 def driver_portal(d, user):
     veh, trips, notifs = d["Vehicles"], d["Trips"], d["Notifications"]
@@ -1509,12 +1391,12 @@ def driver_portal(d, user):
     tab_active, tab_request, tab_fuel, tab_history = st.tabs(
         ["🚚 Active / Start", "➕ Request", "⛽ Fuel", "📋 History"])
 
-    # ======================================================================
+    # ══════════════════════════════════════════════════════════════
     # TAB 1: ACTIVE / START
-    # ======================================================================
+    # ══════════════════════════════════════════════════════════════
     with tab_active:
 
-        # A. IN PROGRESS -> ANIMATED LIVE CARD + END TRIP
+        # A. IN PROGRESS
         if not in_progress.empty:
             for r in in_progress.itertuples():
                 started_str = eth_fmt(r.Start_Time) if pd.notna(r.Start_Time) else ""
@@ -1550,19 +1432,28 @@ def driver_portal(d, user):
                 </div>
                 """, unsafe_allow_html=True)
 
+                # 🧭 NAVIGATE BUTTON (Google Maps turn-by-turn)
+                if r.To:
+                    nav_url = gmaps_directions_url(dest_text=r.To)
+                    st.link_button("🧭  NAVIGATE IN GOOGLE MAPS",
+                                   nav_url, use_container_width=True,
+                                   type="primary")
+                    st.caption(f"Opens Google Maps → turn-by-turn to *{r.To}*")
+
                 if gps_lat is not None:
                     st.success(f"📍 GPS Ready: {gps_lat:.4f}, {gps_lng:.4f}")
                 else:
-                    st.warning("📍 GPS not captured yet — tap END TRIP to retry, or pin manually below")
+                    st.warning("📍 GPS not captured — tap END TRIP to retry")
 
-                # Optional manual pin fallback if GPS missing
                 manual_end = None
                 if gps_lat is None:
-                    with st.expander("📍 Pin END location manually (if GPS unavailable)"):
+                    with st.expander("📍 Pin END location manually"):
                         c1, c2 = st.columns(2)
                         manual_end = (
-                            c1.number_input("End Latitude", value=9.0300, format="%.5f", key=f"melat_{r.row_id}"),
-                            c2.number_input("End Longitude", value=38.7400, format="%.5f", key=f"melng_{r.row_id}"),
+                            c1.number_input("End Latitude", value=9.0300, format="%.5f",
+                                            key=f"melat_{r.row_id}"),
+                            c2.number_input("End Longitude", value=38.7400, format="%.5f",
+                                            key=f"melng_{r.row_id}"),
                         )
 
                 # HUGE END TRIP BUTTON
@@ -1578,10 +1469,19 @@ def driver_portal(d, user):
                     straight_km = 0.0
                     s_lat = getattr(r, "Start_Lat", 0.0) or 0.0
                     s_lng = getattr(r, "Start_Lng", 0.0) or 0.0
+                    # Use Google Directions API if key exists → real road distance
                     if (s_lat != 0 or s_lng != 0) and lat_use is not None:
-                        straight_km = haversine_km(s_lat, s_lng, lat_use, lng_use)
+                        straight_km = smart_distance((s_lat, s_lng),
+                                                      (lat_use, lng_use),
+                                                      GOOGLE_MAPS_API_KEY)
+                        # If API returned straight_line, also store that separately
+                        if GOOGLE_MAPS_API_KEY:
+                            route_km = straight_km
+                        else:
+                            route_km = haversine_km(s_lat, s_lng, lat_use, lng_use)
+                    else:
+                        route_km = 0.0
 
-                    # Fallback distance from odometer if available
                     vrow = veh[veh["Plate"] == r.Plate]
                     cur_odo = float(vrow.iloc[0]["Odometer"]) if not vrow.empty else 0.0
                     s_km = getattr(r, "Start_Km", 0.0) or 0.0
@@ -1592,14 +1492,14 @@ def driver_portal(d, user):
                         "End_Lat": round(lat_use, 6) if lat_use is not None else "",
                         "End_Lng": round(lng_use, 6) if lng_use is not None else "",
                         "End_Time": end_time,
-                        "Route_KM": round(straight_km, 1) if straight_km > 0 else "",
+                        "Route_KM": round(route_km, 1) if route_km > 0 else "",
                         "Distance": round(final_dist, 1) if final_dist > 0 else 0,
                         "End_Km": cur_odo if cur_odo > 0 else "",
                         "Status": "Completed",
                     })
                     flash(f"✅ Delivery Registered! Distance: {final_dist:.1f} km")
 
-                # Live mini map if start coords exist
+                # Live mini map
                 if pd.notna(getattr(r, "Start_Lat", 0)) and (getattr(r, "Start_Lat", 0) or 0) != 0:
                     start_c = (float(r.Start_Lat), float(r.Start_Lng))
                     if gps_lat is not None:
@@ -1610,10 +1510,10 @@ def driver_portal(d, user):
 
                 st.divider()
 
-        # B. READY TO START -> ANIMATED READY CARD + START TRIP
+        # B. READY TO START
         if not ready.empty:
             if in_progress.empty:
-                erp_section("🟢 Ready to Start", "Tap the gold button to begin delivery")
+                erp_section("🟢 Ready to Start", "Tap the gold button to begin")
 
             for r in ready.itertuples():
                 task_desc = r.Cargo or r.To or "Delivery"
@@ -1642,18 +1542,26 @@ def driver_portal(d, user):
                 </div>
                 """, unsafe_allow_html=True)
 
+                # 🧭 PREVIEW DESTINATION IN GOOGLE MAPS
+                if r.To:
+                    prev_url = gmaps_directions_url(dest_text=r.To)
+                    st.link_button("👁️  Preview Destination in Google Maps",
+                                   prev_url, use_container_width=True)
+
                 if gps_lat is not None:
                     st.success(f"📍 GPS Ready: {gps_lat:.4f}, {gps_lng:.4f}")
                 else:
-                    st.info("📍 Tap START TRIP — GPS will try automatically. You can also pin manually below.")
+                    st.info("📍 Tap START TRIP — GPS will try automatically")
 
                 manual_start = None
                 if gps_lat is None:
-                    with st.expander("📍 Pin START location manually (optional)"):
+                    with st.expander("📍 Pin START location manually"):
                         c1, c2 = st.columns(2)
                         manual_start = (
-                            c1.number_input("Start Latitude", value=9.0300, format="%.5f", key=f"mslat_{r.row_id}"),
-                            c2.number_input("Start Longitude", value=38.7400, format="%.5f", key=f"mslng_{r.row_id}"),
+                            c1.number_input("Start Latitude", value=9.0300, format="%.5f",
+                                            key=f"mslat_{r.row_id}"),
+                            c2.number_input("Start Longitude", value=38.7400, format="%.5f",
+                                            key=f"mslng_{r.row_id}"),
                         )
 
                 # HUGE START TRIP BUTTON
@@ -1678,17 +1586,16 @@ def driver_portal(d, user):
                     })
                     flash("🚀 Trip Started! Drive safely.")
 
-        # C. EMPTY STATE
+        # C. EMPTY
         if in_progress.empty and ready.empty:
             erp_alert_html([("good", "No active deliveries",
-                            "When your manager assigns a task, it will appear here immediately.")])
+                            "When your manager assigns a task, it will appear here.")])
 
-    # ======================================================================
+    # ══════════════════════════════════════════════════════════════
     # TAB 2: REQUEST
-    # ======================================================================
+    # ══════════════════════════════════════════════════════════════
     with tab_request:
-        erp_section("➕ Request a Delivery / Pickup",
-                    "Manager approves → then START button appears")
+        erp_section("➕ Request a Delivery", "Manager approves → START appears")
         if not plates:
             st.warning("Ask your manager to add vehicles first.")
         else:
@@ -1698,16 +1605,14 @@ def driver_portal(d, user):
                 task_type = st.selectbox("Type of task", TASK_TYPES)
                 date = eth_date_input("Date", key="mob_req_date")
                 to = st.text_input("Where to go? *", placeholder="e.g. Bole, Addis Ababa")
-                cargo = st.text_input("What to deliver / pickup? *", placeholder="e.g. 3-seater sofa")
-                cust_name = st.text_input("Customer name (optional)")
-                cust_phone = st.text_input("Customer phone (optional)")
-
+                cargo = st.text_input("What to deliver? *", placeholder="e.g. 3-seater sofa")
+                cust_name = st.text_input("Customer name")
+                cust_phone = st.text_input("Customer phone")
                 if st.form_submit_button("📤 Send Request", type="primary",
                                          use_container_width=True):
                     if not to or not cargo:
                         st.error("Where to go and What to deliver are required.")
                     else:
-                        # 26 columns exactly
                         write_row("Trips", [
                             date, plate, my_name, "Showroom", to,
                             "", "", 0, cargo, 0, "Requested", my_name,
@@ -1716,10 +1621,9 @@ def driver_portal(d, user):
                             task_type, cust_name, cust_phone, "",
                         ])
                         notify("Manager", "New Driver Request",
-                               f"{my_name} requested: {cargo} → {to}", "info")
+                               f"{my_name}: {cargo} → {to}", "info")
                         flash(f"Request sent: {to}")
 
-        # Pending requests list
         my_all = (trips[trips["Driver"].str.lower() == my_name.lower()]
                   if not trips.empty else pd.DataFrame())
         my_pending = (my_all[my_all["Approval_Status"].str.lower() == "pending"]
@@ -1729,11 +1633,11 @@ def driver_portal(d, user):
             for r in my_pending.itertuples():
                 with st.container(border=True):
                     st.markdown(f"**{r.To}** · {eth_fmt(r.Date)}")
-                    st.caption(f"📦 {r.Cargo or '–'} · Waiting for manager approval")
+                    st.caption(f"📦 {r.Cargo or '–'} · Waiting for approval")
 
-    # ======================================================================
+    # ══════════════════════════════════════════════════════════════
     # TAB 3: FUEL
-    # ======================================================================
+    # ══════════════════════════════════════════════════════════════
     with tab_fuel:
         erp_section("⛽ Log Fuel Fill-Up")
         if not plates:
@@ -1766,9 +1670,9 @@ def driver_portal(d, user):
                                          {"Odometer": odo})
                         flash(f"Saved: {liters:g} L ({etb(liters * price)})")
 
-    # ======================================================================
+    # ══════════════════════════════════════════════════════════════
     # TAB 4: HISTORY
-    # ======================================================================
+    # ══════════════════════════════════════════════════════════════
     with tab_history:
         erp_section("📋 My Recent Deliveries")
         my_trips = (trips[trips["Driver"].str.lower() == my_name.lower()]
@@ -1884,7 +1788,7 @@ def page_dashboard(d, start, end):
             items.append((tone, f"{r.Who} — {r.Item}", r.Detail))
         erp_alert_html(items)
 
-    # Active deliveries animated list
+    # Active deliveries
     if not in_progress.empty:
         erp_section("🚚 Active Deliveries", "On the road right now")
         for r in in_progress.itertuples():
@@ -1897,6 +1801,21 @@ def page_dashboard(d, start, end):
                     unsafe_allow_html=True)
                 started = eth_fmt(r.Start_Time) if pd.notna(r.Start_Time) else "?"
                 st.caption(f"🕐 Started: {started} · 📦 {r.Cargo or 'Delivery'}")
+
+                # 🗺️ Manager view on Google Maps
+                if pd.notna(getattr(r, "Start_Lat", 0)) and (getattr(r, "Start_Lat", 0) or 0) != 0:
+                    c1, c2 = st.columns(2)
+                    view_url = gmaps_view_url(r.Start_Lat, r.Start_Lng)
+                    if view_url:
+                        with c1:
+                            st.link_button("🗺️  View Start on Google Maps",
+                                           view_url, use_container_width=True)
+                    if r.To:
+                        nav_url = gmaps_directions_url(dest_text=r.To)
+                        with c2:
+                            st.link_button("🧭  View Destination",
+                                           nav_url, use_container_width=True)
+
                 if pd.notna(getattr(r, "Start_Lat", 0)) and (getattr(r, "Start_Lat", 0) or 0) != 0:
                     if HAS_FOLIUM:
                         m_map = folium.Map(location=[r.Start_Lat, r.Start_Lng],
@@ -1991,14 +1910,12 @@ def page_deliveries(d):
             cust_name = c8.text_input("Customer name")
             cust_phone = st.text_input("Customer phone")
             notes = st.text_input("Notes")
-
             if st.form_submit_button("📤 Assign to Driver", type="primary"):
                 if not to or not cargo:
                     st.error("To and Cargo are required.")
                 elif not driver:
                     st.error("Pick a driver.")
                 else:
-                    # 26 columns
                     write_row("Trips", [
                         date, plate, driver, frm, to,
                         "", "", 0, cargo, 0, "Assigned", "Manager",
@@ -2026,6 +1943,11 @@ def page_deliveries(d):
                         unsafe_allow_html=True)
                     st.caption(f"Driver: {r.Driver} · Date: {eth_fmt(r.Date)} · "
                                f"📦 {r.Cargo or '–'}")
+                    # 🗺️ Preview destination in Google Maps
+                    if r.To:
+                        st.link_button("👁️  Preview Destination in Google Maps",
+                                       gmaps_directions_url(dest_text=r.To),
+                                       use_container_width=True)
                     c1, c2 = st.columns(2)
                     if c1.button("✅ Approve", key=f"ok_{r.row_id}",
                                  type="primary", use_container_width=True):
@@ -2065,8 +1987,22 @@ def page_deliveries(d):
                     started = eth_fmt(r.Start_Time) if pd.notna(r.Start_Time) else "?"
                     st.caption(f"🕐 Started: {started} · 📦 {r.Cargo or 'Delivery'}")
 
+                    # 🗺️ Google Maps quick buttons
                     if pd.notna(getattr(r, "Start_Lat", 0)) and (getattr(r, "Start_Lat", 0) or 0) != 0:
+                        c1, c2 = st.columns(2)
+                        view_url = gmaps_view_url(r.Start_Lat, r.Start_Lng)
+                        if view_url:
+                            with c1:
+                                st.link_button("🗺️  View Start",
+                                               view_url, use_container_width=True)
+                        if r.To:
+                            with c2:
+                                st.link_button("🧭  Destination",
+                                               gmaps_directions_url(dest_text=r.To),
+                                               use_container_width=True)
                         st.caption(f"📍 Start: {r.Start_Lat:.4f}, {r.Start_Lng:.4f}")
+
+                    if pd.notna(getattr(r, "Start_Lat", 0)) and (getattr(r, "Start_Lat", 0) or 0) != 0:
                         trip_trail_map(
                             start=(r.Start_Lat, r.Start_Lng),
                             end=None,
@@ -2074,9 +2010,8 @@ def page_deliveries(d):
                             key_suffix=f"mgr_active_{r.row_id}",
                         )
 
-                    with st.expander("⚠️ Force End (if driver forgot)"):
-                        if st.button("⏹️ Force Complete",
-                                     key=f"force_{r.row_id}",
+                    with st.expander("⚠️ Force End"):
+                        if st.button("⏹️ Force Complete", key=f"force_{r.row_id}",
                                      use_container_width=True):
                             update_cells("Trips", int(r.row_id), {
                                 "Status": "Completed",
@@ -2107,12 +2042,28 @@ def page_deliveries(d):
                         </div>
                     </div>
                     """, unsafe_allow_html=True)
-                    if (pd.notna(getattr(r, "Start_Lat", 0)) and (r.Start_Lat or 0) != 0
-                            and pd.notna(getattr(r, "End_Lat", 0)) and (r.End_Lat or 0) != 0):
-                        with st.expander(f"🗺️ View route ({km:.0f} km)"):
+
+                    # 🛣️ View route on Google Maps
+                    s_lat = getattr(r, "Start_Lat", 0) or 0
+                    s_lng = getattr(r, "Start_Lng", 0) or 0
+                    e_lat = getattr(r, "End_Lat", 0) or 0
+                    e_lng = getattr(r, "End_Lng", 0) or 0
+
+                    if s_lat != 0 and e_lat != 0:
+                        c1, c2 = st.columns(2)
+                        with c1:
+                            st.link_button("🛣️  View Full Route on Google Maps",
+                                           gmaps_directions_url(
+                                               origin=(s_lat, s_lng),
+                                               destination=(e_lat, e_lng)),
+                                           use_container_width=True)
+                        with c2:
+                            st.link_button("🗺️  View Start Point",
+                                           gmaps_view_url(s_lat, s_lng),
+                                           use_container_width=True)
+                        with st.expander(f"🗺️  In-app route ({km:.0f} km)"):
                             route_map_simple(
-                                (r.Start_Lat, r.Start_Lng),
-                                (r.End_Lat, r.End_Lng),
+                                (s_lat, s_lng), (e_lat, e_lng),
                                 height=280,
                                 key_suffix=f"hist_{r.row_id}",
                             )
@@ -2378,7 +2329,8 @@ def page_expenses(d):
                             unsafe_allow_html=True)
                 st.caption(f"Driver: {r.Driver} · {r.Category} · Date: {eth_fmt(r.Date)}")
                 c1, c2, c3 = st.columns([2, 2, 1])
-                approver = c1.text_input("Approved by", value="Manager", key=f"ex_ab_{r.row_id}")
+                approver = c1.text_input("Approved by", value="Manager",
+                                          key=f"ex_ab_{r.row_id}")
                 note = c2.text_input("Note", key=f"ex_an_{r.row_id}")
                 if c3.button("✅ Approve", key=f"ex_ok_{r.row_id}", type="primary",
                              use_container_width=True):
@@ -2386,7 +2338,8 @@ def page_expenses(d):
                         "Status": "Approved", "Approved_By": approver, "Notes": note,
                     })
                     notify(r.Driver, "Expense Approved",
-                           f"Your claim {r.Description} ({etb(r.Amount)}) approved.", "success")
+                           f"Your claim {r.Description} ({etb(r.Amount)}) approved.",
+                           "success")
                     flash(f"Approved {r.Description}")
     erp_section("All Expenses")
     h = exp.sort_values("Date", ascending=False).copy()
@@ -2599,6 +2552,7 @@ def main():
     today = dt.date.today()
     mode_lbl = "Google Sheets" if USE_GSHEETS else "SQLite"
     map_lbl = "· Maps ✅" if HAS_FOLIUM else "· Maps ⚠️"
+    gmaps_lbl = "· Google Directions ✅" if HAS_GMAPS_KEY else "· Google Links ✅"
 
     st.markdown(f"""
     <div class="brand-header">
@@ -2656,6 +2610,15 @@ def main():
                 st.success(f"**EC:** {ed} {ETH_MONTHS[em - 1]} {ey}")
             else:
                 st.warning("Install kenat for Ethiopian calendar")
+
+        # Show Google Maps status
+        st.divider()
+        if HAS_GMAPS_KEY:
+            st.success("✅ Google Directions API active")
+        else:
+            st.caption("🗺️ Google Maps links work (no key)\n"
+                       "Add `GOOGLE_MAPS_API_KEY` to enable "
+                       "real road distance")
 
     if user["role"].lower() == "driver":
         driver_portal(data, user)
