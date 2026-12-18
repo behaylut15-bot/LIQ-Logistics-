@@ -765,67 +765,36 @@ def _ws_registry():
     return {"ws": {}, "ready": False}
 
 
-def _ensure_tabs():
-    reg = _ws_registry()
-    if reg["ready"] and all(t in reg["ws"] for t in SCHEMA):
-        return
-    sh = _spreadsheet()
-    reg["ws"] = {w.title: w for w in sh.worksheets()}
-    for title, headers in SCHEMA.items():
-        if title not in reg["ws"]:
-            ws = sh.add_worksheet(title=title, rows=1000, cols=max(len(headers), 12))
-            ws.append_row(headers, value_input_option="RAW")
-            reg["ws"][title] = ws
-        else:
-            ws = reg["ws"][title]
-            existing = ws.row_values(1)
-            missing = [h for h in headers if h not in existing]
-            if missing:
-                start_col = len(existing) + 1
-                rng = gspread.utils.rowcol_to_a1(1, start_col)
-                ws.update(rng, [missing], value_input_option="RAW")
-    reg["ready"] = True
-
-
-def _ws(title):
-    _ensure_tabs()
-    return _ws_registry()["ws"][title]
-
-
-def _q(t):
-    return "'" + t.replace("'", "''") + "'"
-
-
-def _sqlite_conn():
-    return sqlite3.connect(LOCAL_DB, check_same_thread=False)
-
-
-def _init_sqlite():
-    conn = _sqlite_conn()
-    cur = conn.cursor()
-    for table, cols in SCHEMA.items():
-        col_defs = ", ".join([f'"{c}" TEXT' for c in cols])
-        cur.execute(f'CREATE TABLE IF NOT EXISTS "{table}" '
-                    f'(_row INTEGER PRIMARY KEY AUTOINCREMENT, {col_defs})')
-        cur.execute(f'PRAGMA table_info("{table}")')
-        existing = {r[1] for r in cur.fetchall()}
-        for c in cols:
-            if c not in existing:
-                cur.execute(f'ALTER TABLE "{table}" ADD COLUMN "{c}" TEXT')
-    conn.commit()
-    conn.close()
-
-
 @st.cache_data(ttl=120, show_spinner="Syncing with Google Sheets…")
 def load_all():
     out = {}
     if USE_GSHEETS:
-        _ensure_tabs()
+        try:
+            _ensure_tabs()
+        except Exception as e:
+            print(f"[fleet] _ensure_tabs error: {e}")
         sh = _spreadsheet()
         titles = list(SCHEMA)
-        res = sh.values_batch_get(ranges=[_q(t) for t in titles])
-        out = {t: _frame(vr.get("values", []), t)
-               for t, vr in zip(titles, res.get("valueRanges", []))}
+        try:
+            res = sh.values_batch_get(ranges=[_q(t) for t in titles])
+            value_ranges = res.get("valueRanges", [])
+            for t, vr in zip(titles, value_ranges):
+                try:
+                    out[t] = _frame(vr.get("values", []), t)
+                except Exception as e:
+                    print(f"[fleet] frame error for {t}: {e}")
+                    out[t] = _frame([], t)
+        except gspread.exceptions.APIError as e:
+            # Batched read failed — fall back to per-tab reads
+            print(f"[fleet] batched read failed: {e}; trying per-tab")
+            for t in titles:
+                try:
+                    ws = _ws(t)
+                    vals = ws.get_all_values()
+                    out[t] = _frame(vals, t)
+                except Exception as e2:
+                    print(f"[fleet] per-tab read failed for {t}: {e2}")
+                    out[t] = _frame([], t)
     else:
         _init_sqlite()
         conn = _sqlite_conn()
@@ -835,6 +804,11 @@ def load_all():
             out[t] = _frame_from_sqlite(df, t)
         conn.close()
 
+    # Ensure all tables exist in `out` even if a read failed
+    for t in SCHEMA:
+        if t not in out:
+            out[t] = _frame([], t)
+
     odo = {}
     for df, col in ((out["Vehicles"], "Odometer"), (out["Fuel_Log"], "Odometer"),
                     (out["Maintenance"], "Odometer"), (out["Trips"], "End_Km")):
@@ -843,65 +817,6 @@ def load_all():
                 odo[p] = max(odo.get(p, 0.0), float(v))
     out["odo"] = odo
     return out
-
-
-def write_row(title, values):
-    row = [fmt_val(v) for v in values]
-    if USE_GSHEETS:
-        _ws(title).append_row(row, value_input_option="RAW")
-    else:
-        _init_sqlite()
-        conn = _sqlite_conn()
-        cols = ", ".join([f'"{c}"' for c in SCHEMA[title]])
-        ph = ", ".join(["?"] * len(SCHEMA[title]))
-        conn.execute(f'INSERT INTO "{title}" ({cols}) VALUES ({ph})', row)
-        conn.commit()
-        conn.close()
-    load_all.clear()
-
-
-def update_cells(title, row_id, changes):
-    if not changes:
-        return
-    if USE_GSHEETS:
-        headers = SCHEMA[title]
-        payload = [
-            {"range": gspread.utils.rowcol_to_a1(int(row_id), headers.index(col) + 1),
-             "values": [[fmt_val(val)]]}
-            for col, val in changes.items()
-        ]
-        _ws(title).batch_update(payload, value_input_option="RAW")
-    else:
-        _init_sqlite()
-        conn = _sqlite_conn()
-        sets = ", ".join([f'"{c}" = ?' for c in changes.keys()])
-        vals = [fmt_val(v) for v in changes.values()] + [int(row_id)]
-        conn.execute(f'UPDATE "{title}" SET {sets} WHERE _row = ?', vals)
-        conn.commit()
-        conn.close()
-    load_all.clear()
-
-
-def flash(msg):
-    st.session_state["_flash"] = msg
-    st.rerun()
-
-
-def in_period(df, col, start, end):
-    if df.empty or col not in df.columns:
-        return df
-    return df[(df[col] >= start) & (df[col] <= end)]
-
-
-def notify(to_user, title, message, ntype="info"):
-    try:
-        write_row("Notifications", [
-            dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            to_user, title, message, ntype, "Unread",
-        ])
-    except Exception:
-        pass
-
 
 # ---------------------------------------------------------------------------
 # Trip state helpers (map tracker aware)
