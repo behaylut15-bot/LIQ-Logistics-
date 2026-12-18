@@ -1,10 +1,19 @@
 """
-FLEET COMMAND v4 - Professional Fleet Operations Platform
-==========================================================
-Backend : Google Sheets (or SQLite fallback if no secrets)
-Design  : GitHub-dark palette, native Streamlit components
-Mobile  : Driver portal with individual username + PIN accounts
-Calendar: Ethiopian (pure Python conversion, no kenat needed)
+FLEET COMMAND v5 - Eleganza HOMES Aesthetic
+============================================
+Design language matched to eleganza HOMES ERP:
+  * Deep black #090A0C + radial gradient
+  * Champagne gold #D4AF37 signature
+  * Emerald #10B981 for profit/health
+  * Cormorant Garamond serif headings + Plus Jakarta Sans body
+  * Gold-bordered cards, editorial date pill, restrained luxury
+Functionality:
+  * Google Sheets or SQLite backend
+  * Driver accounts (username + PIN) with mobile portal
+  * Trip request + manager approval
+  * Fuel theft detection, tyres, spare parts
+  * Vehicle health scoring, PDF reports
+  * Ethiopian calendar throughout
 """
 import base64
 import datetime as dt
@@ -30,9 +39,10 @@ except Exception:
 
 try:
     import plotly.express as px
+    import plotly.graph_objects as go
     HAS_PX = True
 except Exception:
-    px = None
+    px = go = None
     HAS_PX = False
 
 try:
@@ -47,123 +57,422 @@ except Exception:
     HAS_PDF = False
 
 st.set_page_config(
-    page_title="Fleet Command",
+    page_title="Fleet Command | Operations Platform",
     page_icon="🚚",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
 # ---------------------------------------------------------------------------
-# Professional dark theme - GitHub-inspired
+# ELEGANZA PALETTE
 # ---------------------------------------------------------------------------
-st.markdown("""
+BLACK_BG = "#090A0C"
+CARD_BLACK = "#111317"
+ELEVATED_BLACK = "#181B21"
+BORDER_DARK = "#262A33"
+
+SAGE_HEX = "#10B981"       # emerald — health, profit
+CASHMERE_HEX = "#D4AF37"   # champagne gold — signature
+STONE_HEX = "#9CA3AF"      # muted neutral
+IVORY_HEX = "#F8FAFC"      # alabaster
+AMBER_HEX = "#F59E0B"
+RED_HEX = "#EF4444"
+BLUE_HEX = "#38BDF8"
+
+# ---------------------------------------------------------------------------
+# CSS — Eleganza design system applied to Fleet Command
+# ---------------------------------------------------------------------------
+st.markdown(f"""
 <style>
-  .stApp { background: #0D1117; color: #E6EDF3; }
-  header[data-testid="stHeader"] { background: transparent; }
-  #MainMenu, footer { visibility: hidden; }
-  [data-testid="stSidebar"] {
-    background: #161B22; border-right: 1px solid #21262D;
-  }
+@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
 
-  /* Typography */
-  h1, h2, h3, h4 { color: #E6EDF3 !important; letter-spacing: -0.02em; font-weight: 600; }
-  h1 { font-size: 1.6rem; } h2 { font-size: 1.3rem; } h3 { font-size: 1.1rem; }
-  p, li, label, .stMarkdown { color: #C9D1D9; }
-  .stCaption { color: #7D8590 !important; font-size: 0.8rem; }
+html, body, [class*="css"] {{
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
+    font-size: 13.5px !important;
+}}
+.stApp {{
+    background: radial-gradient(circle at top right, #14171F 0%, {BLACK_BG} 55%) !important;
+    color: {IVORY_HEX} !important;
+}}
+header[data-testid="stHeader"] {{ background-color: transparent !important; }}
+footer, [data-testid="stDecoration"] {{ display: none !important; }}
+.block-container {{
+    padding-top: 1.4rem !important;
+    padding-bottom: 3rem !important;
+    max-width: 1560px;
+}}
+hr {{ border-color: {BORDER_DARK} !important; margin: 1.2rem 0 !important; }}
 
-  /* Metric cards */
-  [data-testid="stMetric"] {
-    background: #161B22;
-    border: 1px solid #30363D;
-    border-radius: 6px;
-    padding: 14px 16px;
-  }
-  [data-testid="stMetricLabel"] {
-    color: #7D8590 !important; font-size: 0.75rem !important;
-    font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em;
-  }
-  [data-testid="stMetricValue"] { color: #E6EDF3 !important; font-size: 1.35rem !important; }
-  [data-testid="stMetricDelta"] { font-size: 0.75rem !important; }
+/* ---------- Brand header ---------- */
+.brand-header {{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: linear-gradient(135deg, rgba(24,27,33,0.96) 0%, rgba(15,17,22,0.98) 100%);
+    padding: 16px 26px;
+    border-radius: 16px;
+    border: 1px solid rgba(212, 175, 55, 0.25);
+    border-left: 4px solid {CASHMERE_HEX};
+    margin-bottom: 20px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.06);
+    backdrop-filter: blur(10px);
+}}
+.brand-left {{ display: flex; align-items: center; gap: 16px; }}
+.brand-title {{
+    font-family: 'Cormorant Garamond', Georgia, serif !important;
+    font-size: 25px !important;
+    font-weight: 700 !important;
+    color: {IVORY_HEX} !important;
+    letter-spacing: 3.2px;
+    margin: 0 !important;
+    line-height: 1.05;
+}}
+.brand-title .accent {{ color: {CASHMERE_HEX}; font-size: 12px; letter-spacing: 3px; font-weight: 600; }}
+.brand-sub {{
+    font-size: 10.5px !important;
+    color: {STONE_HEX};
+    letter-spacing: 1.8px;
+    text-transform: uppercase;
+    margin-top: 4px;
+    font-weight: 600;
+}}
+.brand-date-pill {{
+    background: rgba(212, 175, 55, 0.08);
+    border: 1px solid rgba(212, 175, 55, 0.35);
+    color: {IVORY_HEX};
+    padding: 7px 15px;
+    border-radius: 24px;
+    font-size: 11.5px !important;
+    font-weight: 600;
+    text-align: right;
+}}
 
-  /* Bordered containers = cards */
-  [data-testid="stVerticalBlockBorderWrapper"] {
-    background: #161B22 !important;
-    border-color: #30363D !important;
-    border-radius: 6px !important;
-  }
+/* ---------- Metric cards (auto-styled st.metric) ---------- */
+div[data-testid="stMetric"] {{
+    background: linear-gradient(180deg, {ELEVATED_BLACK} 0%, {CARD_BLACK} 100%) !important;
+    padding: 15px 18px;
+    border-radius: 14px;
+    border: 1px solid {BORDER_DARK};
+    border-top: 2px solid rgba(212, 175, 55, 0.55);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+    transition: transform 0.2s ease, border-color 0.2s ease;
+}}
+div[data-testid="stMetric"]:hover {{
+    transform: translateY(-2px);
+    border-color: rgba(212, 175, 55, 0.65);
+}}
+div[data-testid="stMetric"] label {{
+    color: {STONE_HEX} !important;
+    font-size: 10.5px !important;
+    font-weight: 700 !important;
+    text-transform: uppercase;
+    letter-spacing: 0.9px;
+}}
+div[data-testid="stMetricValue"] {{
+    color: {IVORY_HEX} !important;
+    font-size: 19px !important;
+    font-weight: 700 !important;
+    font-variant-numeric: tabular-nums;
+}}
 
-  /* Forms */
-  [data-testid="stForm"] {
-    background: #161B22;
-    border: 1px solid #30363D;
-    border-radius: 6px;
+/* ---------- Headings (editorial serif with gold rule) ---------- */
+.stApp h3 {{
+    font-family: 'Cormorant Garamond', Georgia, serif !important;
+    font-size: 1.55rem !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.5px;
+    color: {IVORY_HEX};
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(212,175,55,0.28);
+    margin-bottom: 0.8rem;
+}}
+.stApp h4 {{ font-weight: 600 !important; letter-spacing: 0.2px; color: {IVORY_HEX}; }}
+section[data-testid="stSidebar"] h3 {{
+    font-family: 'Plus Jakarta Sans', sans-serif !important;
+    font-size: 10.5px !important;
+    letter-spacing: 1.6px;
+    text-transform: uppercase;
+    color: {STONE_HEX};
+    border-bottom: none;
+    padding-bottom: 0;
+    margin-bottom: 0.4rem;
+}}
+
+/* ---------- Tabs (gold pill active) ---------- */
+div[data-baseweb="tab-list"] {{
+    gap: 6px !important;
+    background: {CARD_BLACK} !important;
+    padding: 7px;
+    border-radius: 12px;
+    border: 1px solid {BORDER_DARK};
+    flex-wrap: wrap;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+}}
+.stTabs [data-baseweb="tab"] {{
+    border-radius: 9px !important;
+    padding: 7px 13px !important;
+    color: {STONE_HEX} !important;
+    background-color: transparent !important;
+    font-weight: 500;
+    font-size: 12.5px !important;
+    transition: all 0.15s ease;
+}}
+.stTabs [data-baseweb="tab"]:hover {{
+    color: {IVORY_HEX} !important;
+    background-color: rgba(255,255,255,0.04) !important;
+}}
+.stTabs [aria-selected="true"] {{
+    background: linear-gradient(135deg, rgba(212,175,55,0.18) 0%, rgba(212,175,55,0.06) 100%) !important;
+    color: {CASHMERE_HEX} !important;
+    font-weight: 700 !important;
+    border: 1px solid rgba(212,175,55,0.6) !important;
+}}
+
+/* ---------- Radio nav (gold pill) ---------- */
+div[role="radiogroup"] {{ gap: 6px !important; flex-wrap: wrap !important; }}
+div[role="radiogroup"] label {{
+    background: {CARD_BLACK} !important;
+    border: 1px solid {BORDER_DARK} !important;
+    border-radius: 9px !important;
+    padding: 7px 13px !important;
+    margin: 0 !important;
+    transition: all 0.15s ease;
+}}
+div[role="radiogroup"] label:hover {{
+    background: rgba(255,255,255,0.04) !important;
+}}
+div[role="radiogroup"] label:has(input:checked) {{
+    background: linear-gradient(135deg, rgba(212,175,55,0.18) 0%, rgba(212,175,55,0.06) 100%) !important;
+    border-color: rgba(212,175,55,0.6) !important;
+    color: {CASHMERE_HEX} !important;
+    font-weight: 700 !important;
+}}
+div[role="radiogroup"] label p {{
+    font-size: 12.5px !important;
+    margin: 0 !important;
+    color: inherit !important;
+}}
+
+/* ---------- Sidebar ---------- */
+section[data-testid="stSidebar"] {{
+    background: linear-gradient(180deg, #0D0F13 0%, {BLACK_BG} 100%) !important;
+    border-right: 1px solid {BORDER_DARK};
+}}
+.user-badge {{
+    background: linear-gradient(135deg, rgba(212,175,55,0.14), rgba(24,27,33,0.9));
+    color: {IVORY_HEX};
+    padding: 12px;
+    border-radius: 12px;
+    text-align: center;
+    font-weight: 700;
+    margin-bottom: 14px;
+    border: 1px solid rgba(212,175,55,0.45);
+}}
+
+/* ---------- Tables, charts, forms as cards ---------- */
+[data-testid="stDataFrame"] {{
+    border: 1px solid {BORDER_DARK};
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+}}
+[data-testid="stPlotlyChart"] {{
+    background: {CARD_BLACK};
+    border: 1px solid {BORDER_DARK};
+    border-radius: 14px;
+    padding: 8px 8px 0;
+    box-shadow: 0 8px 22px rgba(0,0,0,0.45);
+}}
+[data-testid="stForm"] {{
+    background: {CARD_BLACK};
+    border: 1px solid {BORDER_DARK};
+    border-radius: 14px;
     padding: 18px;
-  }
+}}
+[data-testid="stExpander"] {{
+    background-color: {CARD_BLACK} !important;
+    border: 1px solid {BORDER_DARK} !important;
+    border-radius: 12px !important;
+}}
+[data-testid="stAlert"] {{ border-radius: 10px; }}
 
-  /* Inputs */
-  .stTextInput > div > div > input,
-  .stNumberInput > div > div > input,
-  .stDateInput > div > div > input,
-  .stSelectbox > div > div,
-  .stMultiSelect > div > div,
-  .stTextArea > div > div > textarea {
-    background: #0D1117 !important;
-    border-color: #30363D !important;
-    color: #E6EDF3 !important;
-  }
+/* ---------- Inputs ---------- */
+div[data-baseweb="input"], div[data-baseweb="select"] > div, div[data-baseweb="textarea"] {{
+    background: {ELEVATED_BLACK} !important;
+    border-color: {BORDER_DARK} !important;
+    border-radius: 9px !important;
+}}
+div[data-baseweb="input"]:focus-within,
+div[data-baseweb="select"] > div:focus-within,
+div[data-baseweb="textarea"]:focus-within {{
+    border-color: {CASHMERE_HEX} !important;
+    box-shadow: 0 0 0 3px rgba(212,175,55,0.14);
+}}
 
-  /* Buttons */
-  .stButton > button, .stFormSubmitButton > button, .stDownloadButton > button {
-    border-radius: 6px; font-weight: 500; min-height: 38px;
-    border: 1px solid #30363D; background: #21262D; color: #E6EDF3;
-  }
-  .stButton > button:hover { border-color: #8B949E; background: #21262D; }
-  .stButton > button[kind="primary"] {
-    background: #238636; border-color: #2EA043; color: #FFFFFF;
-  }
-  .stButton > button[kind="primary"]:hover { background: #2EA043; }
+/* ---------- Buttons ---------- */
+.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {{
+    border-radius: 9px;
+    font-weight: 600;
+    transition: all 0.15s ease;
+    min-height: 38px;
+}}
+.stButton > button:hover {{ border-color: {CASHMERE_HEX}; color: {CASHMERE_HEX}; }}
+button[kind="primary"] {{
+    background: linear-gradient(135deg, #D4AF37 0%, #B89024 100%) !important;
+    color: {BLACK_BG} !important;
+    font-weight: 700 !important;
+    border: none !important;
+    border-radius: 9px !important;
+}}
+.stDownloadButton > button {{
+    background: transparent;
+    border: 1px solid rgba(212,175,55,0.45);
+    color: {CASHMERE_HEX};
+}}
+.stDownloadButton > button:hover {{
+    background: rgba(212,175,55,0.10);
+    border-color: {CASHMERE_HEX};
+}}
 
-  /* Tabs */
-  .stTabs [data-baseweb="tab-list"] {
-    gap: 2px; border-bottom: 1px solid #21262D;
-  }
-  .stTabs [data-baseweb="tab"] {
-    background: transparent; color: #7D8590; font-weight: 500;
-    border-bottom: 2px solid transparent; padding: 8px 14px;
-  }
-  .stTabs [aria-selected="true"] {
-    color: #E6EDF3; border-bottom-color: #F78166; background: transparent;
-  }
+/* ---------- Scrollbars ---------- */
+::-webkit-scrollbar {{ width: 9px; height: 9px; }}
+::-webkit-scrollbar-track {{ background: #0D0F13; }}
+::-webkit-scrollbar-thumb {{ background: #2B303B; border-radius: 6px; }}
+::-webkit-scrollbar-thumb:hover {{ background: {CASHMERE_HEX}; }}
+::selection {{ background: rgba(212,175,55,0.35); color: {IVORY_HEX}; }}
 
-  /* Radio = pill nav */
-  div[role="radiogroup"] { gap: 4px !important; flex-wrap: wrap !important; }
-  div[role="radiogroup"] label {
-    background: transparent !important; border: 1px solid #30363D !important;
-    border-radius: 6px !important; padding: 6px 14px !important;
-    margin: 0 !important; transition: all 0.12s;
-  }
-  div[role="radiogroup"] label:hover { border-color: #8B949E !important; }
-  div[role="radiogroup"] label:has(input:checked) {
-    background: #1F6FEB !important; border-color: #388BFD !important; color: #FFFFFF !important;
-  }
-  div[role="radiogroup"] label p {
-    font-size: 0.85rem !important; margin: 0 !important; color: inherit !important;
-  }
+/* ---------- ERP components ---------- */
+.erp-hero {{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    background: linear-gradient(135deg, rgba(212,175,55,0.12), rgba(24,27,33,0.96));
+    border: 1px solid rgba(212,175,55,0.32);
+    border-radius: 16px;
+    padding: 16px 22px;
+    margin-bottom: 16px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.5);
+}}
+.erp-hero-title {{
+    font-family: 'Cormorant Garamond', Georgia, serif;
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    color: {IVORY_HEX};
+}}
+.erp-hero-sub {{
+    font-size: 11px;
+    letter-spacing: 1.6px;
+    text-transform: uppercase;
+    color: {STONE_HEX};
+    margin-top: 3px;
+}}
+.erp-pill {{
+    background: rgba(16,185,129,0.12);
+    border: 1px solid rgba(16,185,129,0.45);
+    color: {SAGE_HEX};
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+}}
+.erp-section {{
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    margin: 22px 0 10px;
+    padding-left: 12px;
+    border-left: 3px solid {CASHMERE_HEX};
+}}
+.erp-section-title {{
+    font-size: 15px;
+    font-weight: 700;
+    color: {IVORY_HEX};
+    letter-spacing: 0.3px;
+}}
+.erp-section-cap {{
+    font-size: 11.5px;
+    color: {STONE_HEX};
+}}
+.erp-kpis {{
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
+    gap: 12px;
+    margin: 6px 0 14px;
+}}
+.erp-kpi {{
+    background: linear-gradient(180deg, {ELEVATED_BLACK} 0%, {CARD_BLACK} 100%);
+    border: 1px solid {BORDER_DARK};
+    border-top: 2px solid rgba(212,175,55,0.55);
+    border-radius: 14px;
+    padding: 14px 16px;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.45);
+    transition: transform 0.2s ease;
+}}
+.erp-kpi:hover {{ transform: translateY(-2px); }}
+.erp-kpi.good {{ border-top-color: {SAGE_HEX}; }}
+.erp-kpi.warn {{ border-top-color: {AMBER_HEX}; }}
+.erp-kpi.bad {{ border-top-color: {RED_HEX}; }}
+.erp-kpi.info {{ border-top-color: {BLUE_HEX}; }}
+.erp-kpi-label {{
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.9px;
+    text-transform: uppercase;
+    color: {STONE_HEX};
+}}
+.erp-kpi-value {{
+    font-size: 22px;
+    font-weight: 700;
+    color: {IVORY_HEX};
+    margin-top: 6px;
+    font-variant-numeric: tabular-nums;
+}}
+.erp-kpi-sub {{
+    font-size: 11.5px;
+    color: {STONE_HEX};
+    margin-top: 4px;
+}}
+.erp-alert {{
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    background: {CARD_BLACK};
+    border: 1px solid {BORDER_DARK};
+    border-left: 4px solid {CASHMERE_HEX};
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin-bottom: 8px;
+}}
+.erp-alert.bad {{ border-left-color: {RED_HEX}; }}
+.erp-alert.warn {{ border-left-color: {AMBER_HEX}; }}
+.erp-alert.good {{ border-left-color: {SAGE_HEX}; }}
+.erp-alert b {{ color: {IVORY_HEX}; font-size: 13px; }}
+.erp-alert span {{ color: {STONE_HEX}; font-size: 12px; }}
+.erp-insight {{
+    background: linear-gradient(90deg, rgba(212,175,55,0.10), rgba(24,27,33,0.95));
+    border: 1px solid rgba(212,175,55,0.30);
+    border-left: 4px solid {CASHMERE_HEX};
+    border-radius: 12px;
+    padding: 10px 16px;
+    margin: 6px 0;
+    color: {IVORY_HEX};
+    font-size: 13px;
+}}
 
-  /* DataFrames */
-  [data-testid="stDataFrame"] { border-radius: 6px; }
-
-  /* Alerts */
-  [data-testid="stAlert"] { border-radius: 6px; border-width: 1px; }
-
-  /* Mobile */
-  @media (max-width: 768px) {
-    .block-container { padding: 1rem 0.75rem 3rem 0.75rem !important; }
-    [data-testid="stMetricValue"] { font-size: 1.15rem !important; }
-    h1 { font-size: 1.3rem !important; }
-    div[role="radiogroup"] label { padding: 8px 10px !important; }
-    .stButton > button, .stFormSubmitButton > button { min-height: 44px; }
-  }
+/* ---------- Mobile ---------- */
+@media (max-width: 768px) {{
+    .block-container {{ padding: 0.8rem 0.75rem 3rem 0.75rem !important; }}
+    .brand-title {{ font-size: 18px !important; letter-spacing: 2px; }}
+    .brand-sub {{ display: none; }}
+    div[data-testid="stMetricValue"] {{ font-size: 16px !important; }}
+    .erp-kpi-value {{ font-size: 18px; }}
+    .stButton > button, .stFormSubmitButton > button {{ min-height: 44px; }}
+    div[role="radiogroup"] label {{ padding: 8px 10px !important; flex: 1 1 auto; justify-content: center; }}
+}}
 </style>
 """, unsafe_allow_html=True)
 
@@ -171,44 +480,27 @@ st.markdown("""
 # Schema
 # ---------------------------------------------------------------------------
 SCHEMA = {
-    "Vehicles": [
-        "Plate", "Type", "Make_Model", "Year", "Status", "Odometer",
-        "Tank_Capacity_L", "Expected_KmPerL",
-        "Insurance_Expiry", "Inspection_Expiry",
-        "Next_Service_Km", "Next_Service_Date", "Notes",
-    ],
-    "Drivers": [
-        "Driver_Name", "Phone", "License_No", "License_Expiry", "Status",
-        "Assigned_Plate", "Username", "PIN", "Role",
-    ],
-    "Fuel_Log": [
-        "Date", "Plate", "Driver", "Liters", "Price_Per_L", "Total",
-        "Odometer", "Station", "Full_Tank", "Notes",
-    ],
-    "Maintenance": [
-        "Date", "Plate", "Type", "Description", "Cost", "Odometer",
-        "Vendor", "Next_Service_Km", "Next_Service_Date",
-    ],
-    "Trips": [
-        "Date", "Plate", "Driver", "From", "To", "Start_Km", "End_Km",
-        "Distance", "Cargo", "Revenue", "Status",
-        "Requested_By", "Approval_Status", "Approved_By", "Approval_Note",
-    ],
-    "Tyres": [
-        "Plate", "Position", "Serial_No", "Brand_Model", "Size",
-        "Installed_Date", "Installed_Km", "Tread_Depth_mm", "Status",
-        "Cost", "Notes",
-    ],
-    "Spare_Parts": [
-        "Part_Code", "Part_Name", "Category", "Unit", "Qty_On_Hand",
-        "Min_Qty", "Unit_Cost", "Location", "Supplier", "Last_Updated",
-    ],
-    "Parts_Usage": [
-        "Date", "Part_Code", "Part_Name", "Qty", "Plate", "Used_By", "Notes",
-    ],
-    "Notifications": [
-        "Date", "To_User", "Title", "Message", "Type", "Read_Status",
-    ],
+    "Vehicles": ["Plate", "Type", "Make_Model", "Year", "Status", "Odometer",
+                 "Tank_Capacity_L", "Expected_KmPerL", "Insurance_Expiry",
+                 "Inspection_Expiry", "Next_Service_Km", "Next_Service_Date", "Notes"],
+    "Drivers": ["Driver_Name", "Phone", "License_No", "License_Expiry", "Status",
+                "Assigned_Plate", "Username", "PIN", "Role"],
+    "Fuel_Log": ["Date", "Plate", "Driver", "Liters", "Price_Per_L", "Total",
+                 "Odometer", "Station", "Full_Tank", "Notes"],
+    "Maintenance": ["Date", "Plate", "Type", "Description", "Cost", "Odometer",
+                    "Vendor", "Next_Service_Km", "Next_Service_Date"],
+    "Trips": ["Date", "Plate", "Driver", "From", "To", "Start_Km", "End_Km",
+              "Distance", "Cargo", "Revenue", "Status", "Requested_By",
+              "Approval_Status", "Approved_By", "Approval_Note"],
+    "Tyres": ["Plate", "Position", "Serial_No", "Brand_Model", "Size",
+              "Installed_Date", "Installed_Km", "Tread_Depth_mm", "Status",
+              "Cost", "Notes"],
+    "Spare_Parts": ["Part_Code", "Part_Name", "Category", "Unit", "Qty_On_Hand",
+                    "Min_Qty", "Unit_Cost", "Location", "Supplier", "Last_Updated"],
+    "Parts_Usage": ["Date", "Part_Code", "Part_Name", "Qty", "Plate", "Used_By", "Notes"],
+    "Expenses": ["Date", "Plate", "Driver", "Category", "Description", "Amount",
+                 "Receipt_No", "Status", "Approved_By", "Notes"],
+    "Notifications": ["Date", "To_User", "Title", "Message", "Type", "Read_Status"],
 }
 
 NUM_COLS = {
@@ -220,6 +512,7 @@ NUM_COLS = {
     "Tyres": ["Installed_Km", "Tread_Depth_mm", "Cost"],
     "Spare_Parts": ["Qty_On_Hand", "Min_Qty", "Unit_Cost"],
     "Parts_Usage": ["Qty"],
+    "Expenses": ["Amount"],
     "Notifications": [],
 }
 
@@ -232,36 +525,34 @@ DATE_COLS = {
     "Tyres": ["Installed_Date"],
     "Spare_Parts": ["Last_Updated"],
     "Parts_Usage": ["Date"],
+    "Expenses": ["Date"],
     "Notifications": ["Date"],
 }
 
 VEHICLE_TYPES = ["Truck", "Trailer", "Pickup", "Van", "Bus", "Car", "Motorbike", "Other"]
 MAINT_TYPES = ["Routine service", "Oil change", "Tyres", "Brakes", "Battery",
                "Engine repair", "Body work", "Electrical", "Other"]
-TYRE_POSITIONS = [
-    "Front Left (FL)", "Front Right (FR)",
-    "Rear Left Outer (RLO)", "Rear Left Inner (RLI)",
-    "Rear Right Outer (RRO)", "Rear Right Inner (RRI)",
-    "Drive Axle 2 Left Outer", "Drive Axle 2 Left Inner",
-    "Drive Axle 2 Right Outer", "Drive Axle 2 Right Inner",
-    "Trailer L1", "Trailer R1", "Trailer L2", "Trailer R2",
-    "Spare 1", "Spare 2",
-]
+TYRE_POSITIONS = ["Front Left (FL)", "Front Right (FR)", "Rear Left Outer (RLO)",
+                  "Rear Left Inner (RLI)", "Rear Right Outer (RRO)", "Rear Right Inner (RRI)",
+                  "Drive Axle 2 Left Outer", "Drive Axle 2 Left Inner",
+                  "Drive Axle 2 Right Outer", "Drive Axle 2 Right Inner",
+                  "Trailer L1", "Trailer R1", "Trailer L2", "Trailer R2",
+                  "Spare 1", "Spare 2"]
 TYRE_STATUSES = ["In use", "Good", "Needs rotation", "Worn", "Punctured", "Replaced / Scrapped"]
 PART_CATEGORIES = ["Filters", "Brakes", "Engine", "Electrical", "Suspension",
                    "Transmission", "Oils & Fluids", "Body & Lights", "Tyres & Tubes", "Other"]
+EXPENSE_CATEGORIES = ["Fuel", "Toll", "Parking", "Per Diem", "Hotel", "Repair", "Other"]
 
 LOCAL_DB = os.environ.get("FLEET_DB_PATH", "fleet_data.db")
 
 # ---------------------------------------------------------------------------
-# Ethiopian calendar (pure Python - no kenat needed)
+# Ethiopian calendar (pure Python — no kenat dependency)
 # ---------------------------------------------------------------------------
 ETH_MONTHS = ["Meskerem", "Tikimt", "Hidar", "Tahsas", "Tir", "Yekatit",
               "Megabit", "Miazia", "Ginbot", "Sene", "Hamle", "Nehase", "Pagume"]
 
 
 def _meskerem1(ey):
-    """Gregorian date of Meskerem 1 (Ethiopian new year) for Ethiopian year ey."""
     gy = ey + 7
     return dt.date(gy, 9, 12) if ey % 4 == 3 else dt.date(gy, 9, 11)
 
@@ -284,22 +575,39 @@ def greg_to_eth(g):
     return ey, offset // 30 + 1, offset % 30 + 1
 
 
-def eth_fmt(g, short=False):
-    if g is None or pd.isna(g):
-        return ""
+@lru_cache(maxsize=50000)
+def _eth_fmt_cached(ts_str):
     try:
-        if hasattr(g, "date") and not isinstance(g, dt.date):
-            g = g.date()
-        if isinstance(g, str):
-            g = dt.date.fromisoformat(g[:10])
+        g = dt.date.fromisoformat(ts_str)
         ey, em, ed = greg_to_eth(g)
-        return f"{ed:02d}/{em:02d}/{ey}" if short else f"{ed} {ETH_MONTHS[em - 1]} {ey}"
+        return f"{ed} {ETH_MONTHS[em - 1]} {ey}"
     except Exception:
         return ""
 
 
+def eth_fmt(g):
+    if g is None or (isinstance(g, float) and pd.isna(g)):
+        return ""
+    try:
+        if isinstance(g, pd.Timestamp):
+            if pd.isna(g):
+                return ""
+            g = g.date()
+        elif hasattr(g, "date") and not isinstance(g, dt.date):
+            g = g.date()
+        elif isinstance(g, str):
+            g = dt.date.fromisoformat(g[:10])
+        return _eth_fmt_cached(g.isoformat())
+    except Exception:
+        return ""
+
+
+def eth_today_str():
+    ey, em, ed = greg_to_eth(dt.date.today())
+    return f"{ETH_MONTHS[em - 1]} {ed}, {ey} EC"
+
+
 def eth_date_input(label, default=None, key=""):
-    """Ethiopian calendar date picker. Returns a Gregorian date."""
     if default is None:
         default = dt.date.today()
     if hasattr(default, "date") and not isinstance(default, dt.date):
@@ -311,7 +619,7 @@ def eth_date_input(label, default=None, key=""):
             default = dt.date.today()
     ey, em, ed = greg_to_eth(default)
 
-    st.caption(f"🗓️ {label}")
+    st.caption(f"🗓️ {label} (Ethiopian Calendar)")
     c1, c2, c3 = st.columns([1, 1.5, 1])
     with c1:
         y = st.number_input("Year (EC)", min_value=2005, max_value=2050,
@@ -326,12 +634,61 @@ def eth_date_input(label, default=None, key=""):
         d = st.number_input("Day", min_value=1, max_value=max_d,
                             value=min(int(ed), max_d), step=1, key=f"{key}_d")
     greg = eth_to_greg(int(y), int(m), int(d))
-    st.caption(f"↳ {greg.strftime('%a, %d %b %Y')}")
+    st.caption(f"↳ Gregorian: {greg.strftime('%a, %d %b %Y')}")
     return greg
 
 
 # ---------------------------------------------------------------------------
-# Helpers
+# UI helpers — Eleganza style
+# ---------------------------------------------------------------------------
+def erp_section(title, caption=""):
+    cap = f'<span class="erp-section-cap">{caption}</span>' if caption else ""
+    st.markdown(
+        f'<div class="erp-section">'
+        f'<span class="erp-section-title">{title}</span>{cap}</div>',
+        unsafe_allow_html=True)
+
+
+def erp_kpi_html(items):
+    """items = [(label, value, sub, tone), ...] — tone: '', 'good', 'warn', 'bad', 'info'"""
+    cells = []
+    for it in items:
+        label, value, sub, tone = (list(it) + ["", "", "", ""])[:4]
+        cells.append(
+            f'<div class="erp-kpi {tone}">'
+            f'<div class="erp-kpi-label">{label}</div>'
+            f'<div class="erp-kpi-value">{value}</div>'
+            f'<div class="erp-kpi-sub">{sub}</div>'
+            f'</div>')
+    st.markdown('<div class="erp-kpis">' + "".join(cells) + "</div>", unsafe_allow_html=True)
+
+
+def erp_alert_html(items):
+    """items = [(tone, title, detail), ...] — tone: 'good' | 'warn' | 'bad'"""
+    icons = {"bad": "⛔", "warn": "⚠️", "good": "✅", "info": "ℹ️"}
+    html = "".join(
+        f'<div class="erp-alert {t}"><div style="font-size:16px;">{icons.get(t, "•")}</div>'
+        f'<div><b>{title}</b><br><span>{detail}</span></div></div>'
+        for t, title, detail in items)
+    st.markdown(html, unsafe_allow_html=True)
+
+
+def erp_insight_html(lines):
+    html = "".join(f'<div class="erp-insight">💡 {s}</div>' for s in lines)
+    if html:
+        st.markdown(html, unsafe_allow_html=True)
+
+
+def health_badge(score):
+    if score >= 80:
+        return "good", "Healthy"
+    if score >= 60:
+        return "warn", "Attention"
+    return "bad", "Critical"
+
+
+# ---------------------------------------------------------------------------
+# Data helpers
 # ---------------------------------------------------------------------------
 def num(x):
     try:
@@ -354,7 +711,6 @@ def etb(v):
 
 
 def _frame(raw, title):
-    """Build DataFrame from raw Google Sheet values (uses `row_id` for pandas 3.0 safety)."""
     headers = SCHEMA[title]
     rows = raw[1:] if raw else []
     width = len(headers)
@@ -362,7 +718,7 @@ def _frame(raw, title):
     for i, r in enumerate(rows):
         r = list(r)[:width] + [""] * max(0, width - len(r))
         if any(str(c).strip() for c in r):
-            clean.append(r + [i + 2])  # sheet row (1-indexed, +1 for header)
+            clean.append(r + [i + 2])
     df = pd.DataFrame(clean, columns=headers + ["row_id"])
     for c in NUM_COLS[title]:
         if c in df.columns:
@@ -377,7 +733,7 @@ def _frame(raw, title):
 
 
 # ---------------------------------------------------------------------------
-# Google Sheets backend
+# Backend — Google Sheets OR SQLite
 # ---------------------------------------------------------------------------
 def _has_gsheets():
     if not HAS_GS:
@@ -396,17 +752,14 @@ def _creds():
     scope = ["https://www.googleapis.com/auth/spreadsheets",
              "https://www.googleapis.com/auth/drive"]
     s = st.secrets["gcp_service_account"]
-    if "key_base64" in s:
-        info = json.loads(base64.b64decode(s["key_base64"]).decode("utf-8"))
-    else:
-        info = dict(s)
+    info = (json.loads(base64.b64decode(s["key_base64"]).decode("utf-8"))
+            if "key_base64" in s else dict(s))
     return service_account.Credentials.from_service_account_info(info, scopes=scope)
 
 
 @st.cache_resource(show_spinner=False)
 def _install_retry():
     import requests
-
     def wrap(orig):
         def inner(self, method, *a, **k):
             is_read = str(method).lower() == "get"
@@ -426,7 +779,6 @@ def _install_retry():
                 delay = min(delay * 2, 20)
         inner._retrying = True
         return inner
-
     for mod, cls in (("gspread.http_client", "HTTPClient"), ("gspread.client", "Client")):
         try:
             c = getattr(importlib.import_module(mod), cls)
@@ -480,9 +832,6 @@ def _q(t):
     return "'" + t.replace("'", "''") + "'"
 
 
-# ---------------------------------------------------------------------------
-# SQLite fallback
-# ---------------------------------------------------------------------------
 def _sqlite_conn():
     return sqlite3.connect(LOCAL_DB, check_same_thread=False)
 
@@ -503,10 +852,7 @@ def _init_sqlite():
     conn.close()
 
 
-# ---------------------------------------------------------------------------
-# Data access (Sheets OR SQLite)
-# ---------------------------------------------------------------------------
-@st.cache_data(ttl=120, show_spinner="Loading fleet data…")
+@st.cache_data(ttl=120, show_spinner="Syncing with Google Sheets…")
 def load_all():
     out = {}
     if USE_GSHEETS:
@@ -536,7 +882,6 @@ def load_all():
 
 
 def _frame_from_sqlite(df, title):
-    """Clean a DataFrame read from SQLite (already has row_id)."""
     for c in NUM_COLS[title]:
         if c in df.columns:
             df[c] = df[c].map(num)
@@ -619,11 +964,9 @@ def fuel_efficiency(fuel):
 
 
 def detect_fuel_anomalies(fuel, vehicles, drop_pct=25.0, spike_pct=50.0):
-    """Flag: overfill (>tank), odometer rollback, km/L out of range."""
     if fuel.empty:
-        return pd.DataFrame(columns=["Date", "Plate", "Driver", "Liters",
-                                     "Tank_L", "KmPerL", "Expected",
-                                     "Severity", "Reason"])
+        return pd.DataFrame(columns=["Date", "Plate", "Driver", "Liters", "Tank_L",
+                                     "KmPerL", "Expected", "Severity", "Reason"])
     eff = fuel_efficiency(fuel)
     tank_map, exp_map = {}, {}
     if not vehicles.empty:
@@ -651,37 +994,68 @@ def detect_fuel_anomalies(fuel, vehicles, drop_pct=25.0, spike_pct=50.0):
             elif r.KmPerL > baseline * (1 + spike_pct / 100.0):
                 reasons.append(f"High spike {r.KmPerL:.2f} vs {baseline:.2f} km/L")
         if reasons:
-            flags.append({
-                "Date": r.Date, "Plate": r.Plate, "Driver": r.Driver,
-                "Liters": r.Liters,
-                "Tank_L": tank if tank > 0 else float("nan"),
-                "KmPerL": r.KmPerL,
-                "Expected": baseline if baseline > 0 else float("nan"),
-                "Severity": sev, "Reason": " | ".join(reasons),
-            })
+            flags.append({"Date": r.Date, "Plate": r.Plate, "Driver": r.Driver,
+                          "Liters": r.Liters,
+                          "Tank_L": tank if tank > 0 else float("nan"),
+                          "KmPerL": r.KmPerL,
+                          "Expected": baseline if baseline > 0 else float("nan"),
+                          "Severity": sev, "Reason": " | ".join(reasons)})
     out = pd.DataFrame(flags)
     if not out.empty:
-        out = out.sort_values(["Severity", "Date"], ascending=[True, False]).reset_index(drop=True)
+        out = out.sort_values(["Severity", "Date"],
+                              ascending=[True, False]).reset_index(drop=True)
     return out
+
+
+def vehicle_health(v, odo, fuel_df, maint_df, today):
+    score, reasons = 100, []
+    if v.Next_Service_Km > 0 and odo > 0:
+        left = v.Next_Service_Km - odo
+        if left <= 0:
+            score -= 25; reasons.append(f"Service overdue by {-left:,.0f} km")
+        elif left <= 500:
+            score -= 10; reasons.append(f"Service due in {left:,.0f} km")
+    for col, label in [("Insurance_Expiry", "Insurance"),
+                        ("Inspection_Expiry", "Inspection")]:
+        val = v[col] if hasattr(v, col) else None
+        if pd.notna(val):
+            days = (val.date() - today).days
+            if days < 0:
+                score -= 20; reasons.append(f"{label} expired {-days}d ago")
+            elif days <= 30:
+                score -= 8; reasons.append(f"{label} expires in {days}d")
+    if not fuel_df.empty and v.Expected_KmPerL > 0:
+        eff = fuel_efficiency(fuel_df)
+        p_eff = eff.loc[eff["Plate"] == v.Plate, "KmPerL"].mean()
+        if pd.notna(p_eff) and p_eff > 0:
+            ratio = p_eff / v.Expected_KmPerL
+            if ratio < 0.75:
+                score -= 15; reasons.append(f"Poor economy ({p_eff:.2f} km/L)")
+            elif ratio < 0.9:
+                score -= 5; reasons.append(f"Below-expected ({p_eff:.2f})")
+    if not fuel_df.empty:
+        anoms = detect_fuel_anomalies(fuel_df, pd.DataFrame())
+        p_an = (anoms[anoms["Plate"] == v.Plate]
+                if not anoms.empty else pd.DataFrame())
+        if len(p_an) > 0:
+            score -= min(len(p_an) * 5, 15)
+            reasons.append(f"{len(p_an)} fuel anomaly flag(s)")
+    return max(0, min(100, score)), reasons
 
 
 def alerts(d, soon=30):
     today = pd.Timestamp(dt.date.today())
     rows = []
-
-    def add(sev, who, item, detail, days):
-        rows.append({"Severity": sev, "Who": who, "Item": item,
-                     "Detail": detail, "Days": days})
-
+    def add(sev, who, item, detail):
+        rows.append({"Severity": sev, "Who": who, "Item": item, "Detail": detail})
     def check(date, who, item):
         if pd.isna(date):
             return
         days = (date - today).days
         if days < 0:
-            add("HIGH", who, item, f"Expired {-days} day(s) ago ({eth_fmt(date)})", days)
+            add("HIGH", who, item, f"Expired {-days}d ago ({eth_fmt(date)})")
         elif days <= soon:
-            add("MEDIUM", who, item, f"Expires in {days} day(s) ({eth_fmt(date)})", days)
-
+            add("MEDIUM", who, item, f"Expires in {days}d ({eth_fmt(date)})")
     for r in d["Vehicles"].itertuples():
         if r.Status.lower() == "inactive":
             continue
@@ -691,46 +1065,41 @@ def alerts(d, soon=30):
         if r.Next_Service_Km > 0:
             left = r.Next_Service_Km - odo
             if left <= 0:
-                add("HIGH", r.Plate, "Service due",
-                    f"Overdue by {-left:,.0f} km", -1)
+                add("HIGH", r.Plate, "Service due", f"Overdue by {-left:,.0f} km")
             elif left <= 500:
-                add("MEDIUM", r.Plate, "Service due",
-                    f"{left:,.0f} km remaining", 0)
+                add("MEDIUM", r.Plate, "Service due", f"{left:,.0f} km left")
         if pd.notna(r.Next_Service_Date):
             check(r.Next_Service_Date, r.Plate, "Service date")
-
     for r in d["Drivers"].itertuples():
         if r.Status.lower() == "inactive":
             continue
         check(r.License_Expiry, r.Driver_Name, "Licence")
-
     for r in detect_fuel_anomalies(d["Fuel_Log"], d["Vehicles"]).itertuples():
-        add(r.Severity, r.Plate, "Fuel anomaly", r.Reason, 0)
-
+        add(r.Severity, r.Plate, "Fuel anomaly", r.Reason)
     sp = d["Spare_Parts"]
     if not sp.empty:
         for r in sp.itertuples():
             if r.Qty_On_Hand <= r.Min_Qty:
                 add("HIGH" if r.Qty_On_Hand <= 0 else "MEDIUM",
                     r.Part_Name, "Low stock",
-                    f"{r.Qty_On_Hand:g} {r.Unit} left (min {r.Min_Qty:g})", 0)
-
+                    f"{r.Qty_On_Hand:g} {r.Unit} left (min {r.Min_Qty:g})")
     tp = d["Trips"]
     if not tp.empty:
         pending = int((tp["Approval_Status"].str.lower() == "pending").sum())
         if pending > 0:
             add("MEDIUM", "Trips", "Pending approval",
-                f"{pending} driver request(s) waiting", 0)
-
-    out = pd.DataFrame(rows, columns=["Severity", "Who", "Item", "Detail", "Days"])
-    if not out.empty:
-        out["o"] = out["Severity"].map({"HIGH": 0, "MEDIUM": 1})
-        out = out.sort_values(["o", "Days"]).drop(columns="o").reset_index(drop=True)
-    return out
+                f"{pending} driver request(s) waiting")
+    ex = d.get("Expenses", pd.DataFrame())
+    if not ex.empty:
+        pending_ex = int((ex["Status"].str.lower() == "pending").sum())
+        if pending_ex > 0:
+            add("MEDIUM", "Expenses", "Pending claims",
+                f"{pending_ex} expense claim(s)")
+    return pd.DataFrame(rows, columns=["Severity", "Who", "Item", "Detail"])
 
 
 # ---------------------------------------------------------------------------
-# PDF report
+# PDF report (ReportLab, Eleganza header)
 # ---------------------------------------------------------------------------
 def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df, driver_df):
     buf = io.BytesIO()
@@ -739,24 +1108,25 @@ def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df, driver_
                             topMargin=14 * mm, bottomMargin=14 * mm)
     styles = getSampleStyleSheet()
     story = [
-        Paragraph(f"<b>{title}</b>", styles["Title"]),
+        Paragraph(f"<b>FLEET COMMAND</b>", styles["Title"]),
+        Paragraph(f"<i>{title}</i>", styles["Heading3"]),
         Paragraph(
             f"Period: {period_label} &nbsp;·&nbsp; "
-            f"Generated: {eth_fmt(dt.date.today())} EC &nbsp;({dt.date.today():%Y-%m-%d})",
+            f"Generated: {eth_today_str()} ({dt.date.today():%Y-%m-%d})",
             styles["Normal"]),
         Spacer(1, 6 * mm),
     ]
     kt = Table([[k for k, _ in kpis], [str(v) for _, v in kpis]], hAlign="LEFT")
     kt.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0D1117")),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#090A0C")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#D4AF37")),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
         ("FONTSIZE", (0, 0), (-1, 0), 8),
-        ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#F6F8FA")),
+        ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#F6F5F0")),
         ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"),
         ("FONTSIZE", (0, 1), (-1, 1), 10),
         ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#D0D7DE")),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#D4AF37")),
         ("TOPPADDING", (0, 0), (-1, -1), 5),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
     ]))
@@ -777,18 +1147,20 @@ def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df, driver_
                     vals.append("" if pd.isna(v) else v.strftime("%Y-%m-%d"))
                 elif isinstance(v, float):
                     vals.append("–" if pd.isna(v) else
-                                (f"{v:,.2f}" if "per km" in c or "km/L" in c else f"{v:,.0f}"))
+                                (f"{v:,.2f}" if "per km" in c or "km/L" in c
+                                 else f"{v:,.0f}"))
                 else:
                     vals.append(str(v)[:45])
             rows.append(vals)
         t = Table(rows, repeatRows=1, hAlign="LEFT")
         t.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1F6FEB")),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4AF37")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#090A0C")),
             ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
             ("FONTSIZE", (0, 0), (-1, -1), 7.5),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F6F8FA")]),
-            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#D0D7DE")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1),
+             [colors.white, colors.HexColor("#F6F5F0")]),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#D0CECA")),
             ("TOPPADDING", (0, 0), (-1, -1), 3.5),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
         ]))
@@ -814,27 +1186,30 @@ def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df, driver_
 
 
 # ---------------------------------------------------------------------------
-# Login / Auth
+# Auth
 # ---------------------------------------------------------------------------
 def gate(d):
     if st.session_state.get("_user"):
         return True
-
     drv = d["Drivers"]
     has_users = (not drv.empty) and drv["Username"].astype(str).str.strip().ne("").any()
 
     _, mid, _ = st.columns([1, 1.4, 1])
     with mid:
-        st.markdown(
-            "<div style='text-align:center;padding:2rem 0 1rem 0;'>"
-            "<h1 style='margin:0;'>🚚 Fleet Command</h1>"
-            "<p style='color:#7D8590;margin-top:.5rem;'>Fleet operations platform</p>"
-            "</div>",
-            unsafe_allow_html=True,
-        )
+        st.markdown(f"""
+        <div class="brand-header" style="max-width:520px;margin:30px auto;justify-content:center;">
+            <div class="brand-left">
+                <div style="font-size:32px;">🚚</div>
+                <div>
+                    <div class="brand-title">FLEET <span class="accent">COMMAND</span></div>
+                    <div class="brand-sub">Fleet Operations Platform • Ethiopia</div>
+                </div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
 
         if not has_users:
-            st.info("**First-time setup** — create your manager account.")
+            st.info("👋 **First-time setup** — create your manager account.")
             with st.form("setup"):
                 name = st.text_input("Your Name *")
                 username = st.text_input("Username *", placeholder="e.g. admin")
@@ -843,7 +1218,7 @@ def gate(d):
                 if st.form_submit_button("Create Manager Account",
                                          type="primary", use_container_width=True):
                     if not (name and username and pw):
-                        st.error("All fields are required.")
+                        st.error("All fields required.")
                     elif pw != pw2:
                         st.error("Passwords do not match.")
                     else:
@@ -875,7 +1250,7 @@ def gate(d):
 
 
 # ---------------------------------------------------------------------------
-# DRIVER PORTAL (mobile-first)
+# DRIVER PORTAL
 # ---------------------------------------------------------------------------
 def driver_portal(d, user):
     veh, trips, notifs = d["Vehicles"], d["Trips"], d["Notifications"]
@@ -883,18 +1258,25 @@ def driver_portal(d, user):
     my_name = user["name"]
     my_plate = user.get("plate", "")
 
-    # Header
-    st.markdown(f"### Welcome, {my_name}")
+    st.markdown(f"""
+    <div class="erp-hero">
+        <div>
+            <div class="erp-hero-title">Welcome, {my_name}</div>
+            <div class="erp-hero-sub">Driver Portal • Mobile</div>
+        </div>
+        <span class="erp-pill">DRIVER</span>
+    </div>
+    """, unsafe_allow_html=True)
 
-    # Vehicle card
     if my_plate and my_plate in plates:
         vrow = veh[veh["Plate"] == my_plate].iloc[0]
         odo = d["odo"].get(my_plate, vrow["Odometer"])
-        with st.container(border=True):
-            st.markdown(f"**🚛 {my_plate}**")
-            st.caption(f"{vrow['Type']} · {vrow['Make_Model']} · Odometer: **{odo:,.0f} km**")
+        erp_kpi_html([
+            ("🚛 Your Vehicle", my_plate,
+             f"{vrow['Type']} · {vrow['Make_Model']}", "info"),
+            ("Odometer", f"{odo:,.0f} km", "Current reading", ""),
+        ])
 
-    # Summary metrics
     my_trips = (trips[trips["Driver"].str.lower() == my_name.lower()]
                 if not trips.empty else pd.DataFrame())
     pending = (int((my_trips["Approval_Status"].str.lower() == "pending").sum())
@@ -905,16 +1287,18 @@ def driver_portal(d, user):
                            (my_trips["Status"].str.lower() != "completed")]
                   if not my_trips.empty else pd.DataFrame())
 
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Pending", pending)
-    c2.metric("Open Trips", len(open_trips))
-    c3.metric("Lifetime", approved)
+    erp_kpi_html([
+        ("Pending", str(pending), "Awaiting approval",
+         "warn" if pending else ""),
+        ("Open Trips", str(len(open_trips)), "Ready to drive",
+         "good" if len(open_trips) else ""),
+        ("Lifetime", str(approved), "Approved trips", ""),
+    ])
 
-    # Tabs (mobile-friendly)
-    tab_trips, tab_req, tab_fuel, tab_hist = st.tabs(
-        ["🚛 My Trips", "➕ Request", "⛽ Fuel", "📋 History"])
+    tab_trips, tab_req, tab_fuel, tab_exp, tab_hist = st.tabs(
+        ["🚛 My Trips", "➕ Request", "⛽ Fuel", "💰 Expense", "📋 History"])
 
-    # --- My Trips (close action) ---
+    # --- Close trip ---
     with tab_trips:
         if open_trips.empty:
             st.info("No approved open trips to close.")
@@ -944,7 +1328,7 @@ def driver_portal(d, user):
                                                  {"Odometer": ek})
                                 flash(f"Completed: {ek - r.Start_Km:,.0f} km")
 
-    # --- Request Trip ---
+    # --- Request ---
     with tab_req:
         if not plates:
             st.warning("Ask your manager to add vehicles first.")
@@ -969,7 +1353,7 @@ def driver_portal(d, user):
                         ])
                         flash(f"Request sent: {frm} → {to}")
 
-    # --- Log Fuel ---
+    # --- Fuel ---
     with tab_fuel:
         if not plates:
             st.warning("Ask your manager to add vehicles first.")
@@ -1001,6 +1385,25 @@ def driver_portal(d, user):
                                          {"Odometer": odo})
                         flash(f"Saved: {liters:g} L ({etb(liters * price)})")
 
+    # --- Expense ---
+    with tab_exp:
+        with st.form("mob_exp", clear_on_submit=True):
+            date = eth_date_input("Date", key="exp_date")
+            plate = st.selectbox("Vehicle", [""] + plates)
+            cat = st.selectbox("Category", EXPENSE_CATEGORIES)
+            desc = st.text_input("Description *")
+            amount = st.number_input("Amount (ETB) *", min_value=0.0,
+                                     step=10.0, format="%.2f")
+            receipt = st.text_input("Receipt # (optional)")
+            if st.form_submit_button("Submit Claim", type="primary",
+                                     use_container_width=True):
+                if not desc or amount <= 0:
+                    st.error("Enter description and amount.")
+                else:
+                    write_row("Expenses", [date, plate, my_name, cat, desc,
+                                           amount, receipt, "Pending", "", ""])
+                    flash(f"Claim submitted: {etb(amount)}")
+
     # --- History ---
     with tab_hist:
         if my_trips.empty:
@@ -1020,12 +1423,13 @@ def driver_portal(d, user):
     unread = (my_notifs[my_notifs["Read_Status"].str.lower() == "unread"]
               if not my_notifs.empty else pd.DataFrame())
     if not unread.empty:
-        st.divider()
-        st.subheader("🔔 Notifications")
+        erp_section("🔔 Notifications")
         for r in unread.head(5).itertuples():
-            with st.container(border=True):
-                st.markdown(f"**{r.Title}** · {eth_fmt(r.Date)}")
-                st.caption(r.Message)
+            st.markdown(
+                f'<div class="erp-alert warn">'
+                f'<div><b>{r.Title}</b> · {eth_fmt(r.Date)}<br>'
+                f'<span>{r.Message}</span></div></div>',
+                unsafe_allow_html=True)
         if st.button("Mark all as read", use_container_width=True):
             for r in unread.itertuples():
                 update_cells("Notifications", int(r.row_id), {"Read_Status": "Read"})
@@ -1054,39 +1458,58 @@ def page_dashboard(d, start, end):
     pending = (int((trips["Approval_Status"].str.lower() == "pending").sum())
                if not trips.empty else 0)
 
-    # KPIs
+    # Main KPIs
     k = st.columns(5)
-    k[0].metric("Active vehicles",
+    k[0].metric("Active Vehicles",
                 int((veh["Status"].str.lower() != "inactive").sum())
                 if not veh.empty else 0)
-    k[1].metric("Fuel spend", etb(fuel_cost),
-                f"{f['Liters'].sum():,.0f} L")
+    k[1].metric("Fuel Spend", etb(fuel_cost), f"{f['Liters'].sum():,.0f} L")
     k[2].metric("Maintenance", etb(maint_cost), f"{len(m)} logs")
     k[3].metric("Revenue", etb(revenue), f"{km:,.0f} km")
-    k[4].metric("Net margin", etb(net),
+    k[4].metric("Net Margin", etb(net),
                 "positive" if net >= 0 else "negative")
 
     k2 = st.columns(4)
-    k2[0].metric("Avg economy",
+    k2[0].metric("Avg Economy",
                  f"{avg_kmpl:.2f} km/L" if pd.notna(avg_kmpl) else "–")
     k2[1].metric("Cost / km",
                  f"ETB {(fuel_cost + maint_cost) / km:,.2f}" if km > 0 else "–")
-    k2[2].metric("Pending trips", pending)
-    k2[3].metric("Fuel flags", len(anoms))
+    k2[2].metric("Pending Trips", pending)
+    k2[3].metric("Fuel Flags", len(anoms))
+
+    # Fleet health board
+    erp_section("Fleet Health", "Vehicle scores out of 100")
+    if not veh.empty:
+        today = dt.date.today()
+        items = []
+        for r in veh.itertuples():
+            score, reasons = vehicle_health(r, d["odo"].get(r.Plate, r.Odometer),
+                                             fuel, mnt, today)
+            tone, label = health_badge(score)
+            reason_html = " · ".join(reasons[:2]) if reasons else "✓ All clear"
+            items.append((f"🚛 {r.Plate}", f"{score} · {label}",
+                          reason_html, tone))
+        erp_kpi_html(items)
 
     # Alerts
-    st.subheader("⚠️ Alerts")
+    erp_section("Action Center", "Live alerts across fleet")
     a = alerts(d)
     if a.empty:
-        st.success("All clear — no alerts.")
+        erp_alert_html([("good", "All clear",
+                        "Documents valid, stock healthy, no fuel anomalies.")])
     else:
-        st.dataframe(a, hide_index=True, use_container_width=True)
+        items = []
+        for r in a.head(10).itertuples():
+            tone = "bad" if r.Severity == "HIGH" else "warn"
+            items.append((tone, f"{r.Who} — {r.Item}", r.Detail))
+        erp_alert_html(items)
 
     # Charts
     if HAS_PX:
+        erp_section("Analytics")
         c1, c2 = st.columns(2)
         with c1:
-            st.subheader("Running cost by vehicle")
+            st.markdown("**Running Cost by Vehicle**")
             cost = pd.concat([
                 f.groupby("Plate")["Total"].sum().rename("Fuel"),
                 m.groupby("Plate")["Cost"].sum().rename("Maintenance"),
@@ -1097,18 +1520,18 @@ def page_dashboard(d, start, end):
                 fig = px.bar(
                     cost.reset_index().melt("Plate", var_name="Type", value_name="ETB"),
                     x="Plate", y="ETB", color="Type", barmode="stack",
-                    color_discrete_map={"Fuel": "#1F6FEB", "Maintenance": "#D29922"},
+                    color_discrete_map={"Fuel": "#D4AF37", "Maintenance": "#F59E0B"},
                 )
                 fig.update_layout(
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    plot_bgcolor="rgba(0,0,0,0)",
-                    font=dict(color="#C9D1D9"),
+                    template="plotly_dark",
+                    paper_bgcolor=CARD_BLACK, plot_bgcolor=CARD_BLACK,
+                    font=dict(color="#D1D5DB", family="Plus Jakarta Sans"),
                     legend=dict(orientation="h", y=1.1, x=1, xanchor="right"),
-                    margin=dict(l=10, r=10, t=20, b=10),
+                    margin=dict(l=10, r=10, t=30, b=10),
                 )
                 st.plotly_chart(fig, use_container_width=True)
         with c2:
-            st.subheader("Monthly spend")
+            st.markdown("**Monthly Spend Trend**")
             parts = []
             if not f.empty and f["Date"].notna().any():
                 parts.append(f.assign(M=f["Date"].dt.to_period("M").astype(str),
@@ -1121,14 +1544,14 @@ def page_dashboard(d, start, end):
                 fig = px.bar(
                     mm, x="M", y="V", color="T", barmode="stack",
                     labels={"M": "Month", "V": "ETB"},
-                    color_discrete_map={"Fuel": "#1F6FEB", "Maintenance": "#D29922"},
+                    color_discrete_map={"Fuel": "#D4AF37", "Maintenance": "#F59E0B"},
                 )
                 fig.update_layout(
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    plot_bgcolor="rgba(0,0,0,0)",
-                    font=dict(color="#C9D1D9"),
+                    template="plotly_dark",
+                    paper_bgcolor=CARD_BLACK, plot_bgcolor=CARD_BLACK,
+                    font=dict(color="#D1D5DB", family="Plus Jakarta Sans"),
                     legend=dict(orientation="h", y=1.1, x=1, xanchor="right"),
-                    margin=dict(l=10, r=10, t=20, b=10),
+                    margin=dict(l=10, r=10, t=30, b=10),
                 )
                 st.plotly_chart(fig, use_container_width=True)
             else:
@@ -1145,7 +1568,7 @@ def page_fuel(d):
         st.info("Add a vehicle first (Vehicles page).")
         return
 
-    st.subheader("⛽ Log Fuel Fill-Up")
+    erp_section("Log Fuel Fill-Up")
     with st.form("fuel_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
         with c1:
@@ -1174,30 +1597,30 @@ def page_fuel(d):
                                  {"Odometer": odo})
                 flash(f"Saved: {plate} {liters:g} L = {etb(liters * price)}")
 
-    # Fuel theft check
-    st.subheader("🚨 Fuel Theft & Anomaly Detection")
+    erp_section("🚨 Fuel Anomaly Detection", "Theft & efficiency flags")
     c1, c2 = st.columns(2)
     drop_pct = c1.slider("Flag when km/L drops more than (%)", 10, 60, 25, 5)
     spike_pct = c2.slider("Flag when km/L spikes more than (%)", 20, 120, 50, 10)
     anoms = detect_fuel_anomalies(fuel, veh, drop_pct=drop_pct, spike_pct=spike_pct)
     if anoms.empty:
-        st.success("No suspicious fill-ups detected.")
+        erp_alert_html([("good", "No suspicious fill-ups",
+                        "All fuel transactions are within expected ranges.")])
     else:
         adf = anoms.copy()
-        adf["Date"] = adf["Date"].dt.strftime("%Y-%m-%d")
+        adf["Date"] = adf["Date"].apply(
+            lambda x: eth_fmt(x) if pd.notna(x) else "")
         st.dataframe(adf, hide_index=True, use_container_width=True)
 
-    # History
-    st.subheader("Fuel History")
+    erp_section("Fuel History")
     if fuel.empty:
         st.info("No fuel records yet.")
         return
     eff = fuel_efficiency(fuel).sort_values("Date", ascending=False).copy()
-    eff["Date_EC"] = eff["Date"].map(eth_fmt)
-    display_cols = ["Date_EC", "Plate", "Driver", "Liters", "Price_Per_L",
-                    "Total", "Odometer", "Km", "KmPerL", "Station", "Full_Tank"]
+    eff["Date_EC"] = eff["Date"].apply(eth_fmt)
+    cols = ["Date_EC", "Plate", "Driver", "Liters", "Price_Per_L",
+            "Total", "Odometer", "Km", "KmPerL", "Station", "Full_Tank"]
     st.dataframe(
-        eff[display_cols].style.format({
+        eff[cols].style.format({
             "Liters": "{:,.1f}", "Price_Per_L": "{:,.2f}",
             "Total": "{:,.0f}", "Odometer": "{:,.0f}",
             "Km": "{:,.0f}", "KmPerL": "{:.2f}",
@@ -1216,7 +1639,7 @@ def page_maintenance(d):
         st.info("Add a vehicle first (Vehicles page).")
         return
 
-    st.subheader("🔧 Add Maintenance / Repair")
+    erp_section("Add Maintenance / Repair")
     with st.form("mnt_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
         with c1:
@@ -1253,12 +1676,12 @@ def page_maintenance(d):
                 update_cells("Vehicles", int(p.iloc[0]["row_id"]), ch)
             flash(f"Saved: {mtype} for {plate} ({etb(cost)})")
 
-    st.subheader("Maintenance History")
+    erp_section("Maintenance History")
     if mnt.empty:
         st.info("No maintenance records yet.")
         return
     h = mnt.sort_values("Date", ascending=False).copy()
-    h["Date_EC"] = h["Date"].map(eth_fmt)
+    h["Date_EC"] = h["Date"].apply(eth_fmt)
     cols = ["Date_EC", "Plate", "Type", "Description", "Cost", "Odometer", "Vendor"]
     st.dataframe(
         h[cols].style.format({"Cost": "{:,.0f}", "Odometer": "{:,.0f}"}, na_rep="–"),
@@ -1283,14 +1706,14 @@ def page_trips(d):
         pending = (trips[trips["Approval_Status"].str.lower() == "pending"]
                    if not trips.empty else pd.DataFrame())
         if pending.empty:
-            st.success("No pending driver requests.")
+            erp_alert_html([("good", "All caught up",
+                            "No pending driver requests.")])
         else:
             for r in pending.itertuples():
                 with st.container(border=True):
-                    st.markdown(
-                        f"**{r.Plate}** · {r.From} → {r.To} &nbsp; "
-                        f"<span style='color:#D29922'>PENDING</span>",
-                        unsafe_allow_html=True)
+                    st.markdown(f"**{r.Plate}** · {r.From} → {r.To} "
+                                f"<span style='color:{CASHMERE_HEX};'>PENDING</span>",
+                                unsafe_allow_html=True)
                     st.caption(
                         f"Driver: {r.Driver or r.Requested_By} · "
                         f"Date: {eth_fmt(r.Date)} · Cargo: {r.Cargo or '–'}")
@@ -1333,7 +1756,8 @@ def page_trips(d):
             c4, c5, c6 = st.columns(3)
             frm = c4.text_input("From")
             to = c5.text_input("To")
-            status = c6.selectbox("Status", ["Completed", "In progress", "Cancelled"])
+            status = c6.selectbox("Status",
+                                   ["Completed", "In progress", "Cancelled"])
             c7, c8, c9 = st.columns(3)
             sk = c7.number_input("Start km", min_value=0.0, step=1.0, format="%.0f",
                                  value=float(d["odo"].get(plates[0], 0)))
@@ -1342,7 +1766,7 @@ def page_trips(d):
             cargo = st.text_input("Cargo")
             if st.form_submit_button("Save trip", type="primary"):
                 if status == "Completed" and ek <= sk:
-                    st.error("End km must exceed start km for a completed trip.")
+                    st.error("End km must exceed start km.")
                 else:
                     dist = max(ek - sk, 0) if status == "Completed" else 0
                     write_row("Trips", [
@@ -1361,7 +1785,7 @@ def page_trips(d):
             st.info("No trips yet.")
         else:
             h = trips.sort_values("Date", ascending=False).copy()
-            h["Date_EC"] = h["Date"].map(eth_fmt)
+            h["Date_EC"] = h["Date"].apply(eth_fmt)
             cols = ["Date_EC", "Plate", "Driver", "From", "To", "Distance",
                     "Cargo", "Revenue", "Status", "Approval_Status"]
             st.dataframe(
@@ -1381,7 +1805,7 @@ def page_tyres(d):
         st.info("Add a vehicle first (Vehicles page).")
         return
 
-    st.subheader("🛞 Add / Update Tyre")
+    erp_section("Add / Update Tyre")
     with st.form("tyre_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
         plate = c1.selectbox("Vehicle", plates)
@@ -1408,11 +1832,10 @@ def page_tyres(d):
                                 inst_km, tread, status, cost, notes])
             flash(f"Saved tyre at {pos} for {plate}")
 
+    erp_section("Tyre Register")
     if tyres.empty:
         st.info("No tyres recorded yet.")
         return
-
-    st.subheader("Tyre Register")
     view = tyres.copy()
     view["Current_Km"] = view["Plate"].map(lambda p: d["odo"].get(p, 0.0))
     view["Km_Run"] = (view["Current_Km"] - view["Installed_Km"]).clip(lower=0)
@@ -1481,9 +1904,10 @@ def page_parts(d):
                 lambda r: "OUT" if r["Qty_On_Hand"] <= 0
                 else ("LOW" if r["Qty_On_Hand"] <= r["Min_Qty"] else "OK"),
                 axis=1)
-            c1, c2 = st.columns(2)
-            c1.metric("Total stock value", etb(sp["Stock_Value"].sum()))
-            c2.metric("SKUs tracked", len(sp))
+            erp_kpi_html([
+                ("Total Stock Value", etb(sp["Stock_Value"].sum()),
+                 f"{len(sp)} SKUs tracked", ""),
+            ])
             st.dataframe(
                 sp[["Part_Code", "Part_Name", "Category", "Qty_On_Hand",
                     "Min_Qty", "Unit", "Unit_Cost", "Stock_Value", "Alert"]]
@@ -1529,12 +1953,53 @@ def page_parts(d):
 
 
 # ---------------------------------------------------------------------------
+# MANAGER: Expenses
+# ---------------------------------------------------------------------------
+def page_expenses(d):
+    exp = d.get("Expenses", pd.DataFrame())
+    if exp.empty:
+        st.info("No expense claims yet.")
+        return
+    pending = exp[exp["Status"].str.lower() == "pending"]
+    erp_section(f"Pending Claims ({len(pending)})")
+    if pending.empty:
+        erp_alert_html([("good", "No pending claims", "All clear.")])
+    else:
+        for r in pending.itertuples():
+            with st.container(border=True):
+                st.markdown(f"**{r.Description}** — {etb(r.Amount)} "
+                            f"<span style='color:{CASHMERE_HEX};'>PENDING</span>",
+                            unsafe_allow_html=True)
+                st.caption(f"Driver: {r.Driver} · {r.Category} · "
+                           f"Date: {eth_fmt(r.Date)} · Plate: {r.Plate or '–'}")
+                c1, c2, c3 = st.columns([2, 2, 1])
+                approver = c1.text_input("Approved by", value="Manager",
+                                          key=f"ex_ab_{r.row_id}")
+                note = c2.text_input("Note", key=f"ex_an_{r.row_id}")
+                if c3.button("Approve", key=f"ex_ok_{r.row_id}", type="primary",
+                             use_container_width=True):
+                    update_cells("Expenses", int(r.row_id), {
+                        "Status": "Approved", "Approved_By": approver, "Notes": note,
+                    })
+                    notify(r.Driver, "Expense Approved",
+                           f"Your claim {r.Description} ({etb(r.Amount)}) "
+                           f"has been approved.", "success")
+                    flash(f"Approved {r.Description}")
+    erp_section("All Expenses")
+    h = exp.sort_values("Date", ascending=False).copy()
+    h["Date_EC"] = h["Date"].apply(eth_fmt)
+    st.dataframe(h[["Date_EC", "Plate", "Driver", "Category", "Description",
+                    "Amount", "Receipt_No", "Status", "Approved_By"]],
+                 hide_index=True, use_container_width=True)
+
+
+# ---------------------------------------------------------------------------
 # MANAGER: Vehicles
 # ---------------------------------------------------------------------------
 def page_vehicles(d):
     veh = d["Vehicles"]
 
-    st.subheader("🚛 Add Vehicle")
+    erp_section("Add Vehicle")
     with st.form("veh_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
         plate = c1.text_input("Plate number *").strip().upper()
@@ -1556,10 +2021,11 @@ def page_vehicles(d):
             insp = eth_date_input("Inspection expiry",
                                    default=dt.date.today() + dt.timedelta(days=365),
                                    key="veh_insp")
-        nxt = st.number_input("Next service at (km)", min_value=0.0, step=500.0, format="%.0f")
+        nxt = st.number_input("Next service at (km)", min_value=0.0,
+                              step=500.0, format="%.0f")
         if st.form_submit_button("Save vehicle", type="primary"):
             if not plate:
-                st.error("Plate number is required.")
+                st.error("Plate number required.")
             elif plate in veh["Plate"].tolist():
                 st.error("This plate already exists.")
             else:
@@ -1569,7 +2035,6 @@ def page_vehicles(d):
                 ])
                 flash(f"Vehicle {plate} added")
 
-    # Edit vehicle
     if not veh.empty:
         with st.expander("✏️ Edit vehicle"):
             with st.form("veh_edit"):
@@ -1602,14 +2067,14 @@ def page_vehicles(d):
                     })
                     flash(f"{sel} updated")
 
-    st.subheader("Fleet List")
+    erp_section("Fleet List")
     if veh.empty:
         st.info("No vehicles yet.")
         return
     v = veh.copy()
     v["Current_Odo"] = v["Plate"].map(lambda p: d["odo"].get(p, 0.0))
-    v["Ins_EC"] = v["Insurance_Expiry"].map(eth_fmt)
-    v["Insp_EC"] = v["Inspection_Expiry"].map(eth_fmt)
+    v["Ins_EC"] = v["Insurance_Expiry"].apply(eth_fmt)
+    v["Insp_EC"] = v["Inspection_Expiry"].apply(eth_fmt)
     cols = ["Plate", "Type", "Make_Model", "Year", "Status",
             "Current_Odo", "Tank_Capacity_L", "Expected_KmPerL",
             "Ins_EC", "Insp_EC", "Next_Service_Km"]
@@ -1630,7 +2095,7 @@ def page_drivers(d):
     drv = d["Drivers"]
     plates = [""] + d["Vehicles"]["Plate"].tolist()
 
-    st.subheader("🧑‍✈️ Add Driver")
+    erp_section("Add Driver & Account")
     with st.form("drv_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
         name = c1.text_input("Full name *").strip()
@@ -1658,13 +2123,13 @@ def page_drivers(d):
                                        username, pin, role])
                 flash(f"Added {role}: {name} ({username})")
 
-    st.subheader("All Users")
+    erp_section("All Users")
     if drv.empty:
         st.info("No drivers yet.")
         return
     dd = drv.copy()
-    dd["Licence_EC"] = dd["License_Expiry"].map(eth_fmt)
-    dd["PIN"] = "••••"  # masked
+    dd["Licence_EC"] = dd["License_Expiry"].apply(eth_fmt)
+    dd["PIN"] = "••••"
     cols = ["Driver_Name", "Username", "Role", "Phone", "Licence_EC",
             "Status", "Assigned_Plate"]
     st.dataframe(dd[cols], hide_index=True, use_container_width=True)
@@ -1703,7 +2168,7 @@ def page_reports(d, start, end, period_label):
         })
     rep = pd.DataFrame(rows)
 
-    st.subheader("Vehicle Performance")
+    erp_section("Vehicle Performance")
     st.dataframe(
         rep.style.format({
             "Km": "{:,.0f}", "Fuel ETB": "{:,.0f}",
@@ -1714,7 +2179,6 @@ def page_reports(d, start, end, period_label):
         hide_index=True, use_container_width=True,
     )
 
-    # Driver performance
     drv = d["Drivers"]
     driver_df = pd.DataFrame()
     if not drv.empty and not trips.empty:
@@ -1734,7 +2198,7 @@ def page_reports(d, start, end, period_label):
                 "Anomalies": len(my_an),
             })
         driver_df = pd.DataFrame(drows)
-        st.subheader("Driver Performance")
+        erp_section("Driver Performance")
         st.dataframe(driver_df, hide_index=True, use_container_width=True)
 
     anoms = detect_fuel_anomalies(f, d["Vehicles"])
@@ -1742,6 +2206,7 @@ def page_reports(d, start, end, period_label):
     low_sp = (sp[sp["Qty_On_Hand"] <= sp["Min_Qty"]]
               if not sp.empty else pd.DataFrame())
 
+    erp_section("Export")
     c1, c2 = st.columns(2)
     c1.download_button("⬇️ Download CSV",
                        rep.to_csv(index=False).encode("utf-8"),
@@ -1757,7 +2222,7 @@ def page_reports(d, start, end, period_label):
             ("Net", etb(rep["Net ETB"].sum())),
             ("Flags", len(anoms)),
         ]
-        pdf = build_pdf("Fleet Command Report", period_label, kpis,
+        pdf = build_pdf("Fleet Operations Report", period_label, kpis,
                         rep, anoms, low_sp, driver_df)
         c2.download_button("📄 Download PDF", pdf,
                            f"fleet_report_{dt.date.today():%Y%m%d}.pdf",
@@ -1791,69 +2256,106 @@ def main():
     today = dt.date.today()
     mode_lbl = "Google Sheets" if USE_GSHEETS else "SQLite"
 
-    st.markdown(
-        f"<div style='display:flex;justify-content:space-between;align-items:center;"
-        f"padding:8px 0 14px 0;border-bottom:1px solid #21262D;margin-bottom:14px;'>"
-        f"  <div><h2 style='margin:0;'>🚚 Fleet Command</h2>"
-        f"  <div style='color:#7D8590;font-size:.78rem;margin-top:2px;'>"
-        f"    {eth_fmt(today)} EC · {user['name']} ({user['role']}) · {mode_lbl}"
-        f"  </div></div>"
-        f"</div>",
-        unsafe_allow_html=True,
-    )
+    # ---- Brand header ----
+    st.markdown(f"""
+    <div class="brand-header">
+        <div class="brand-left">
+            <div style="font-size:32px;">🚚</div>
+            <div>
+                <div class="brand-title">FLEET <span class="accent">COMMAND</span></div>
+                <div class="brand-sub">Fleet Operations Platform • Ethiopia</div>
+            </div>
+        </div>
+        <div class="brand-date-pill">
+            📅 {eth_today_str()}<br>
+            <span style="font-size:10px;color:{STONE_HEX};">GC: {today:%b %d, %Y} • {mode_lbl}</span>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
 
+    # ---- Sidebar ----
     with st.sidebar:
-        st.markdown(f"### 👤 {user['name']}")
-        st.caption(f"{user['role']} · @{user['username']}")
-        st.divider()
-        if st.button("🔄 Sync data", use_container_width=True):
+        st.markdown(f'<div class="user-badge">👤 {user["name"]}'
+                    f'<br><span style="font-size:10.5px;color:{STONE_HEX};">'
+                    f'{user["role"].upper()} ACCESS</span></div>',
+                    unsafe_allow_html=True)
+        if st.button("🔄 Sync", use_container_width=True):
             load_all.clear()
             st.rerun()
         if st.button("🚪 Sign out", use_container_width=True):
             st.session_state.pop("_user", None)
             st.rerun()
+
         st.divider()
-        opt = st.radio("Period",
+        st.markdown("### 📅 Ethiopian Filter")
+        opt = st.radio("Period (EC)",
                        ["This month", "Last 30 days", "This year", "All time"],
                        key="period")
         today_ts = pd.Timestamp(today)
-        start, end = {
-            "This month": (today_ts.replace(day=1), today_ts),
-            "Last 30 days": (today_ts - pd.Timedelta(days=30), today_ts),
-            "This year": (today_ts.replace(month=1, day=1), today_ts),
-            "All time": (pd.Timestamp("2000-01-01"), pd.Timestamp("2100-01-01")),
+        start, end, period_label = {
+            "This month": (today_ts.replace(day=1), today_ts,
+                           f"{ETH_MONTHS[greg_to_eth(today)[1]-1]} {greg_to_eth(today)[0]} EC"),
+            "Last 30 days": (today_ts - pd.Timedelta(days=30), today_ts, "Last 30 days"),
+            "This year": (today_ts.replace(month=1, day=1), today_ts, "This year"),
+            "All time": (pd.Timestamp("2000-01-01"), pd.Timestamp("2100-01-01"), "All time"),
         }[opt]
+        st.info(f"**Active:** {period_label}")
 
-    # Route by role
+        with st.expander("🔄 EC ↔ GC Converter"):
+            conv_g = st.date_input("Pick Gregorian", value=today)
+            ey, em, ed = greg_to_eth(conv_g)
+            st.success(f"**EC:** {ed} {ETH_MONTHS[em - 1]} {ey}")
+
+    # ---- Route by role ----
     if user["role"].lower() == "driver":
         driver_portal(data, user)
         return
 
-    PAGES = ["📊 Dashboard", "⛽ Fuel", "🔧 Maintenance", "🛣️ Trips",
-             "🛞 Tyres", "📦 Parts", "🚛 Vehicles", "🧑‍✈️ Drivers",
-             "📈 Reports"]
-    page = st.radio("Page", PAGES, horizontal=True, key="page",
-                    label_visibility="collapsed")
+    # ---- Manager navigation (radio → only active page runs) ----
+    PAGES = [
+        ("📊 Dashboard", "dash"),
+        ("⛽ Fuel", "fuel"),
+        ("🔧 Maintenance", "maint"),
+        ("🛣️ Trips", "trips"),
+        ("🛞 Tyres", "tyres"),
+        ("📦 Parts", "parts"),
+        ("💰 Expenses", "exp"),
+        ("🚛 Vehicles", "veh"),
+        ("🧑‍✈️ Drivers", "drv"),
+        ("📈 Reports", "rep"),
+    ]
+    labels_map = dict(PAGES)
+    keys = [k for _, k in PAGES]
+    if st.session_state.get("nav_main") not in keys:
+        st.session_state["nav_main"] = keys[0]
+    active = st.radio(
+        "Section", keys,
+        format_func=lambda k: labels_map[k],
+        horizontal=True, key="nav_main",
+        label_visibility="collapsed",
+    )
 
     try:
-        if page == "📊 Dashboard":
+        if active == "dash":
             page_dashboard(data, start, end)
-        elif page == "⛽ Fuel":
+        elif active == "fuel":
             page_fuel(data)
-        elif page == "🔧 Maintenance":
+        elif active == "maint":
             page_maintenance(data)
-        elif page == "🛣️ Trips":
+        elif active == "trips":
             page_trips(data)
-        elif page == "🛞 Tyres":
+        elif active == "tyres":
             page_tyres(data)
-        elif page == "📦 Parts":
+        elif active == "parts":
             page_parts(data)
-        elif page == "🚛 Vehicles":
+        elif active == "exp":
+            page_expenses(data)
+        elif active == "veh":
             page_vehicles(data)
-        elif page == "🧑‍✈️ Drivers":
+        elif active == "drv":
             page_drivers(data)
         else:
-            page_reports(data, start, end, opt)
+            page_reports(data, start, end, period_label)
     except Exception as e:
         st.error(f"Something went wrong: {type(e).__name__}")
         st.caption(str(e)[:300])
