@@ -62,83 +62,205 @@ st.set_page_config(
 # ---------------------------------------------------------------------------
 st.markdown("""
 <style>
-  .stApp { background-color: #0B0F19; color: #E2E8F0; }
-  [data-testid="stSidebar"] { background-color: #0F1626; border-right: 1px solid #1E293B; }
+  @import url('https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Manrope:wght@400;500;600;700&display=swap');
+
+  :root {
+    --bg: #060A12;
+    --surface: rgba(19, 28, 48, .62);
+    --surface-solid: #101828;
+    --line: rgba(148, 163, 184, .14);
+    --line-strong: rgba(148, 163, 184, .26);
+    --text: #E6EDF7;
+    --muted: #8A9BB5;
+    --dim: #5B6B85;
+    --primary: #38BDF8;
+    --primary-2: #6366F1;
+    --green: #34D399;
+    --amber: #FBBF24;
+    --red: #FB7185;
+    --glow: 0 0 0 1px rgba(56,189,248,.35), 0 8px 30px rgba(56,189,248,.18);
+  }
+
+  html, body, .stApp, [class*="css"] { font-family: 'Manrope', system-ui, sans-serif; }
+  h1, h2, h3, h4, .brand-title, .kpi-value { font-family: 'Sora', 'Manrope', sans-serif !important; letter-spacing: -.02em; }
+  h4 { font-size: 1.05rem !important; font-weight: 600 !important; color: var(--text) !important; margin-top: 1.2rem !important; }
+
+  .stApp {
+    color: var(--text);
+    background:
+      radial-gradient(900px 500px at 8% -8%, rgba(56,189,248,.13), transparent 60%),
+      radial-gradient(800px 500px at 100% 0%, rgba(99,102,241,.14), transparent 55%),
+      radial-gradient(700px 500px at 50% 110%, rgba(52,211,153,.06), transparent 60%),
+      var(--bg);
+    background-attachment: fixed;
+  }
   #MainMenu, footer { visibility: hidden; }
   header[data-testid="stHeader"] { background: transparent; }
+  .block-container { padding-top: 1.6rem !important; max-width: 1280px; }
 
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: #1E2A44; border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: #2B3A5C; }
+
+  /* ---------- Sidebar ---------- */
+  [data-testid="stSidebar"] {
+    background: linear-gradient(180deg, rgba(14,21,38,.96), rgba(8,12,22,.98));
+    border-right: 1px solid var(--line);
+  }
+  [data-testid="stSidebar"] h3 { font-size: 1.1rem !important; }
+  .side-user {
+    display: flex; gap: 12px; align-items: center;
+    padding: 12px; border-radius: 14px; margin-bottom: 8px;
+    background: var(--surface); border: 1px solid var(--line);
+  }
+  .avatar {
+    width: 42px; height: 42px; border-radius: 12px; flex: none;
+    display: grid; place-items: center; font-family: 'Sora'; font-weight: 700; color: #04121F;
+    background: linear-gradient(135deg, var(--primary), #A5B4FC);
+  }
+  .side-name { font-weight: 700; font-size: .95rem; color: #fff; line-height: 1.2; }
+  .side-role { font-size: .74rem; color: var(--muted); }
+
+  /* ---------- Header ---------- */
+  .brand-bar {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+    padding: 14px 18px; margin-bottom: 18px; border-radius: 18px;
+    background: linear-gradient(120deg, rgba(56,189,248,.10), rgba(99,102,241,.08) 55%, rgba(19,28,48,.5));
+    border: 1px solid var(--line); backdrop-filter: blur(14px);
+  }
+  .brand-left { display: flex; align-items: center; gap: 14px; }
+  .logo-mark {
+    width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center;
+    background: linear-gradient(135deg, var(--primary), var(--primary-2));
+    box-shadow: 0 6px 22px rgba(56,189,248,.35);
+  }
+  .brand-title { font-size: 1.4rem; font-weight: 800; color: #fff; margin: 0; line-height: 1; }
+  .brand-title span { background: linear-gradient(90deg, var(--primary), #A5B4FC); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .brand-sub { font-size: .76rem; color: var(--muted); margin-top: 4px; }
+  .brand-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px;
+    font-size: .76rem; font-weight: 600; color: var(--text);
+    background: rgba(15,23,42,.7); border: 1px solid var(--line);
+  }
+  .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 0 rgba(52,211,153,.6); animation: pulse 2s infinite; }
+  @keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(52,211,153,0); } 100% { box-shadow: 0 0 0 0 rgba(52,211,153,0); } }
+
+  /* ---------- KPI cards ---------- */
   .kpi-card {
-    background: linear-gradient(145deg, #131B2E 0%, #0F1626 100%);
-    border: 1px solid #1E293B; border-radius: 14px;
-    padding: 16px 18px; margin-bottom: 10px;
-    box-shadow: 0 4px 14px rgba(0,0,0,.28);
+    position: relative; overflow: hidden;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+    padding: 16px 18px 15px; margin-bottom: 12px; backdrop-filter: blur(12px);
+    box-shadow: 0 10px 30px rgba(0,0,0,.28);
+    transition: border-color .2s ease, transform .2s ease;
   }
-  .kpi-label { font-size: .70rem; font-weight: 600; text-transform: uppercase;
-               letter-spacing: .06em; color: #94A3B8; margin-bottom: 6px; }
-  .kpi-value { font-size: 1.42rem; font-weight: 700; color: #F8FAFC; line-height: 1.15; }
-  .kpi-accent { color: #3B82F6; } .kpi-green { color: #10B981; }
-  .kpi-amber { color: #F59E0B; } .kpi-red { color: #EF4444; }
-  .kpi-sub { font-size: .75rem; color: #64748B; margin-top: 4px; }
+  .kpi-card::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+    background: var(--kpi, var(--primary)); box-shadow: 0 0 18px var(--kpi, var(--primary));
+  }
+  .kpi-card::after {
+    content: ""; position: absolute; right: -40px; top: -40px; width: 120px; height: 120px; border-radius: 50%;
+    background: radial-gradient(circle, var(--kpi, var(--primary)) 0%, transparent 70%); opacity: .12;
+  }
+  .kpi-card:hover { border-color: var(--line-strong); }
+  .kpi-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .kpi-label { font-size: .78rem; font-weight: 600; color: var(--muted); }
+  .kpi-icon { font-size: 1.05rem; opacity: .95; }
+  .kpi-value { font-size: 1.55rem; font-weight: 700; color: #fff; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .kpi-accent { color: var(--primary) !important; } .kpi-green { color: var(--green) !important; }
+  .kpi-amber { color: var(--amber) !important; } .kpi-red { color: var(--red) !important; }
+  .kpi-sub { font-size: .76rem; color: var(--dim); margin-top: 6px; }
+  .kpi-card.t-accent { --kpi: var(--primary); } .kpi-card.t-green { --kpi: var(--green); }
+  .kpi-card.t-amber { --kpi: var(--amber); } .kpi-card.t-red { --kpi: var(--red); }
+  .kpi-card.t-none { --kpi: #475569; }
 
+  /* ---------- Ops / health cards ---------- */
   .ops-card {
-    background: #131B2E; border: 1px solid #1E293B;
-    border-left: 4px solid #006DFF; border-radius: 12px;
-    padding: 14px 16px; margin-bottom: 10px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
+    padding: 14px 16px; margin-bottom: 10px; backdrop-filter: blur(12px);
+    border-left: 3px solid var(--primary);
   }
-  .ops-card.warn { border-left-color: #F59E0B; }
-  .ops-card.danger { border-left-color: #EF4444; }
-  .ops-card.ok { border-left-color: #10B981; }
+  .ops-card.warn { border-left-color: var(--amber); background: linear-gradient(90deg, rgba(251,191,36,.07), var(--surface) 40%); }
+  .ops-card.danger { border-left-color: var(--red); background: linear-gradient(90deg, rgba(251,113,133,.09), var(--surface) 40%); }
+  .ops-card.ok { border-left-color: var(--green); background: linear-gradient(90deg, rgba(52,211,153,.07), var(--surface) 40%); }
 
-  .badge { display: inline-block; padding: 2px 9px; border-radius: 999px;
-           font-size: .68rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; }
-  .badge-high { background: rgba(239,68,68,.18); color: #F87171; border: 1px solid rgba(239,68,68,.35); }
-  .badge-med  { background: rgba(245,158,11,.18); color: #FBBF24; border: 1px solid rgba(245,158,11,.35); }
-  .badge-ok   { background: rgba(16,185,129,.18); color: #34D399; border: 1px solid rgba(16,185,129,.35); }
-  .badge-blue { background: rgba(0,109,255,.20); color: #60A5FA; border: 1px solid rgba(0,109,255,.40); }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: .7rem; font-weight: 700; }
+  .badge-high { background: rgba(251,113,133,.15); color: #FDA4AF; border: 1px solid rgba(251,113,133,.35); }
+  .badge-med  { background: rgba(251,191,36,.14); color: #FCD34D; border: 1px solid rgba(251,191,36,.35); }
+  .badge-ok   { background: rgba(52,211,153,.14); color: #6EE7B7; border: 1px solid rgba(52,211,153,.35); }
+  .badge-blue { background: rgba(56,189,248,.14); color: #7DD3FC; border: 1px solid rgba(56,189,248,.35); }
 
-  .brand-bar { display: flex; align-items: center; justify-content: space-between;
-               padding: 10px 0 14px 0; border-bottom: 1px solid #1E293B;
-               margin-bottom: 14px; flex-wrap: wrap; gap: 8px; }
-  .brand-title { font-size: 1.55rem; font-weight: 800; color: #FFF; letter-spacing: -.02em; margin: 0; }
-  .brand-title span { color: #006DFF; }
-  .brand-meta { font-size: .78rem; color: #94A3B8; }
-
+  /* ---------- Navigation pills ---------- */
   div[role="radiogroup"] { gap: 6px !important; flex-wrap: wrap !important; }
   div[role="radiogroup"] label {
-    background: #131B2E !important; border: 1px solid #1E293B !important;
-    border-radius: 10px !important; padding: 7px 13px !important;
-    margin: 0 !important; transition: all .15s ease;
+    background: rgba(15,23,42,.6) !important; border: 1px solid var(--line) !important;
+    border-radius: 12px !important; padding: 8px 14px !important; margin: 0 !important;
+    transition: background .15s ease, border-color .15s ease, box-shadow .15s ease;
   }
+  div[role="radiogroup"] label > div:first-child { display: none !important; }
+  div[role="radiogroup"] label:hover { border-color: var(--line-strong) !important; background: rgba(30,41,68,.7) !important; }
   div[role="radiogroup"] label:has(input:checked) {
-    background: #006DFF !important; border-color: #006DFF !important;
-    color: #FFF !important; font-weight: 600 !important;
+    background: linear-gradient(135deg, rgba(56,189,248,.95), rgba(99,102,241,.95)) !important;
+    border-color: transparent !important; box-shadow: var(--glow);
   }
-  div[role="radiogroup"] label p { font-size: .85rem !important; margin: 0 !important; }
+  div[role="radiogroup"] label:has(input:checked) p { color: #04121F !important; font-weight: 700 !important; }
+  div[role="radiogroup"] label p { font-size: .84rem !important; margin: 0 !important; font-weight: 600; }
 
+  /* ---------- Buttons ---------- */
   .stButton > button, .stFormSubmitButton > button, .stDownloadButton > button {
-    border-radius: 10px !important; font-weight: 600 !important;
-    min-height: 44px !important; border: 1px solid #1E293B !important;
+    border-radius: 12px !important; font-weight: 600 !important; min-height: 44px !important;
+    background: rgba(15,23,42,.7) !important; border: 1px solid var(--line-strong) !important; color: var(--text) !important;
+    transition: all .15s ease;
   }
-  button[kind="primary"] { background: #006DFF !important; border-color: #006DFF !important; color: #FFF !important; }
-  button[kind="primary"]:hover { background: #0056CC !important; }
+  .stButton > button:hover, .stDownloadButton > button:hover { border-color: var(--primary) !important; color: #fff !important; }
+  button[kind="primary"], button[kind="primaryFormSubmit"] {
+    background: linear-gradient(135deg, #38BDF8, #6366F1) !important; border: none !important; color: #04121F !important; font-weight: 700 !important;
+    box-shadow: 0 8px 24px rgba(56,189,248,.28);
+  }
+  button[kind="primary"]:hover, button[kind="primaryFormSubmit"]:hover { filter: brightness(1.08); box-shadow: 0 10px 28px rgba(99,102,241,.4); color: #04121F !important; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--primary) !important; outline-offset: 2px; }
 
+  /* ---------- Forms & inputs ---------- */
   div[data-testid="stForm"] {
-    background: #131B2E; border: 1px solid #1E293B;
-    border-radius: 14px; padding: 16px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 18px;
+    backdrop-filter: blur(12px);
   }
+  div[data-baseweb="input"] > div, div[data-baseweb="select"] > div, div[data-baseweb="textarea"] > div,
+  .stNumberInput div[data-baseweb="input"] {
+    background: rgba(8,13,24,.75) !important; border-color: var(--line) !important; border-radius: 10px !important;
+  }
+  div[data-baseweb="input"]:focus-within > div, div[data-baseweb="select"]:focus-within > div {
+    border-color: var(--primary) !important; box-shadow: 0 0 0 3px rgba(56,189,248,.18);
+  }
+  label[data-testid="stWidgetLabel"] p { font-size: .82rem !important; color: var(--muted) !important; font-weight: 600; }
 
-  .eth-date-box {
-    background: #0F1626; border: 1px solid #1E293B;
-    border-radius: 10px; padding: 10px 14px; margin-bottom: 6px;
+  /* ---------- Tables, alerts, expanders ---------- */
+  div[data-testid="stDataFrame"] { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  div[data-testid="stAlert"] { border-radius: 14px; border: 1px solid var(--line); backdrop-filter: blur(10px); }
+  details { background: var(--surface); border: 1px solid var(--line) !important; border-radius: 14px !important; }
+  div[data-testid="stPlotlyChart"] {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 8px 8px 0;
   }
+  hr { border-color: var(--line) !important; }
+
+  .eth-date-box { background: rgba(8,13,24,.7); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 6px; }
+
+  /* ---------- Login ---------- */
+  .login-hero { max-width: 460px; margin: 3rem auto 1.4rem; text-align: center; }
+  .login-hero .logo-mark { width: 64px; height: 64px; border-radius: 18px; margin: 0 auto 16px; }
+  .login-hero h1 { margin: 0; color: #fff; font-size: 2.2rem; font-weight: 800; }
+  .login-hero h1 span { background: linear-gradient(90deg, var(--primary), #A5B4FC); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .login-hero p { color: var(--muted); margin-top: 8px; font-size: .92rem; }
 
   @media (max-width: 768px) {
-    .block-container { padding: .8rem .75rem 3rem .75rem !important; }
-    .brand-title { font-size: 1.25rem; }
-    .kpi-value { font-size: 1.18rem; }
-    .kpi-card { padding: 12px 14px; }
+    .block-container { padding: .8rem .75rem 3rem !important; }
+    .brand-bar { padding: 12px 14px; }
+    .brand-title { font-size: 1.15rem; }
+    .kpi-value { font-size: 1.25rem; }
+    .kpi-card { padding: 13px 14px; }
     div[role="radiogroup"] label { padding: 8px 10px !important; flex: 1 1 auto; justify-content: center; }
   }
+  @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } * { transition: none !important; } }
 </style>
 """, unsafe_allow_html=True)
 
@@ -324,24 +446,45 @@ def eth_date_input(label, default=None, key="", compact=False):
 # ---------------------------------------------------------------------------
 # UI Helpers
 # ---------------------------------------------------------------------------
+LOGO_SVG = (
+    '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#04121F" stroke-width="2.2" '
+    'stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7z"/>'
+    '<circle cx="7" cy="17.5" r="1.8" fill="#04121F"/><circle cx="17" cy="17.5" r="1.8" fill="#04121F"/></svg>'
+)
+
+KPI_ICONS = {
+    "fleet": "🚚", "fuel": "⛽", "maint": "🔧", "revenue": "💰", "net": "📈",
+    "economy": "🌿", "cost": "🧮", "pending": "⏳", "flags": "🚨", "open": "🛣️",
+    "approved": "✅", "stock": "📦",
+}
+
 def kpi_card(label, value, sub="", tone=""):
-    cls = f"kpi-value {tone}".strip()
+    icon = next((v for k, v in KPI_ICONS.items() if k in label.lower()), "◆")
+    t = (tone or "").replace("kpi-", "")
+    t = t if t in ("accent", "green", "amber", "red") else "none"
     sub_html = f'<div class="kpi-sub">{sub}</div>' if sub else ""
     st.markdown(
-        f'<div class="kpi-card"><div class="kpi-label">{label}</div>'
-        f'<div class="{cls}">{value}</div>{sub_html}</div>',
+        f'<div class="kpi-card t-{t}">'
+        f'<div class="kpi-top"><span class="kpi-label">{label}</span><span class="kpi-icon">{icon}</span></div>'
+        f'<div class="kpi-value {tone}">{value}</div>{sub_html}</div>',
         unsafe_allow_html=True,
     )
+
+CHART_COLORS = ["#38BDF8", "#FBBF24", "#34D399", "#A78BFA", "#FB7185", "#22D3EE"]
 
 def style_plotly(fig):
     fig.update_layout(
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(color="#CBD5E1", size=12),
+        font=dict(family="Manrope, sans-serif", color="#B6C2D6", size=12),
+        colorway=CHART_COLORS,
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, title=None),
-        margin=dict(l=10, r=10, t=30, b=10),
-        xaxis=dict(gridcolor="#1E293B", zerolinecolor="#1E293B"),
-        yaxis=dict(gridcolor="#1E293B", zerolinecolor="#1E293B"),
+        margin=dict(l=12, r=12, t=36, b=12),
+        hoverlabel=dict(bgcolor="#0B1220", bordercolor="#38BDF8", font=dict(family="Manrope", color="#E6EDF7")),
+        xaxis=dict(gridcolor="rgba(148,163,184,.08)", zerolinecolor="rgba(148,163,184,.15)", showline=False),
+        yaxis=dict(gridcolor="rgba(148,163,184,.10)", zerolinecolor="rgba(148,163,184,.15)", showline=False),
+        bargap=0.35,
     )
+    fig.update_traces(marker_line_width=0, selector=dict(type="bar"))
     return fig
 
 def health_badge(score):
@@ -743,10 +886,10 @@ def gate(d):
     has_users = (not drv.empty) and drv["Username"].astype(str).str.strip().ne("").any()
 
     st.markdown(
-        '<div style="max-width:460px;margin:2rem auto 1rem auto;text-align:center;">'
-        '<h1 style="margin:0;color:#fff;font-size:2rem;font-weight:800;">'
-        'FLEET <span style="color:#006DFF;">COMMAND</span></h1>'
-        '<p style="color:#94A3B8;margin-top:6px;">Professional Fleet Operations</p></div>',
+        '<div class="login-hero">'
+        '<div class="logo-mark">' + LOGO_SVG + '</div>'
+        '<h1>FLEET <span>COMMAND</span></h1>'
+        '<p>Every vehicle, driver and birr in one place.</p></div>',
         unsafe_allow_html=True,
     )
     _, mid, _ = st.columns([1, 2, 1])
@@ -798,7 +941,7 @@ def driver_portal(d, user):
     plates = veh["Plate"].tolist()
     my_name = user["name"]
 
-    st.markdown(f"### 👋 Welcome, {my_name}")
+    st.markdown(f"### Welcome back, {my_name}")
     my_plate = user.get("plate") or ""
     if my_plate and my_plate in plates:
         vrow = veh[veh["Plate"] == my_plate].iloc[0]
@@ -1059,7 +1202,7 @@ def page_dashboard(d, start, end):
                 fig = px.bar(
                     cost.reset_index().melt("Plate", var_name="Type", value_name="ETB"),
                     x="Plate", y="ETB", color="Type", barmode="stack",
-                    color_discrete_map={"Fuel": "#006DFF", "Maintenance": "#F59E0B"},
+                    color_discrete_map={"Fuel": "#38BDF8", "Maintenance": "#FBBF24"},
                 )
                 st.plotly_chart(style_plotly(fig), use_container_width=True)
         with c2:
@@ -1075,7 +1218,7 @@ def page_dashboard(d, start, end):
                 mm = pd.concat(parts).groupby(["M", "T"], as_index=False)["V"].sum()
                 fig = px.bar(mm, x="M", y="V", color="T", barmode="stack",
                              labels={"M": "Month", "V": "ETB"},
-                             color_discrete_map={"Fuel": "#006DFF", "Maintenance": "#F59E0B"})
+                             color_discrete_map={"Fuel": "#38BDF8", "Maintenance": "#FBBF24"})
                 st.plotly_chart(style_plotly(fig), use_container_width=True)
             else:
                 st.info("No cost records in this period.")
@@ -1627,17 +1770,26 @@ def main():
 
     st.markdown(
         f'<div class="brand-bar">'
-        f'  <div class="brand-title">FLEET <span>COMMAND</span></div>'
-        f'  <div class="brand-meta">'
-        f'    🗓️ {ec_today} EC · <b>{user["name"]}</b> ({user["role"]}) · {mode_lbl}'
+        f'  <div class="brand-left"><div class="logo-mark">{LOGO_SVG}</div>'
+        f'    <div><div class="brand-title">FLEET <span>COMMAND</span></div>'
+        f'    <div class="brand-sub">Fleet operations platform</div></div></div>'
+        f'  <div class="brand-right">'
+        f'    <span class="chip"><span class="live-dot"></span>{mode_lbl}</span>'
+        f'    <span class="chip">🗓️ {ec_today} EC</span>'
+        f'    <span class="chip">{user["name"]} · {user["role"]}</span>'
         f'  </div>'
         f'</div>',
         unsafe_allow_html=True,
     )
 
     with st.sidebar:
-        st.markdown(f"### 👤 {user['name']}")
-        st.caption(f"Role: **{user['role']}** · {user['username']}")
+        initials = "".join(w[0] for w in str(user["name"]).split()[:2]).upper() or "U"
+        st.markdown(
+            f'<div class="side-user"><div class="avatar">{initials}</div>'
+            f'<div><div class="side-name">{user["name"]}</div>'
+            f'<div class="side-role">{user["role"]} · @{user["username"]}</div></div></div>',
+            unsafe_allow_html=True,
+        )
         st.divider()
         if st.button("🔄 Sync Data", use_container_width=True):
             load_all.clear()
