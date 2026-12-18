@@ -1,22 +1,20 @@
 """
-FLEET COMMAND v5.1 - Eleganza HOMES Aesthetic
-=============================================
-Fixes:
-  * PAGES tuple order (KeyError on st.radio format_func)
-  * Ethiopian calendar now uses `kenat` library (accurate)
-
-Features:
-  * Google Sheets or SQLite backend (automatic)
-  * Manager + Driver roles (username + PIN)
-  * Fuel theft detection, health scores, PDF reports
-  * Ethiopian calendar throughout
-  * Eleganza HOMES visual identity
+FLEET COMMAND v5.2 - Eleganza HOMES Aesthetic + Map Tracker
+============================================================
+NEW: Map-based trip tracking
+  * Driver pins START location (tap map) → Start_Lat/Lng + Start_Time
+  * Driver pins END location → End_Lat/Lng + End_Time
+  * Haversine auto-computes Route_KM (straight-line)
+  * Distance = odometer diff (if entered) else Route_KM
+  * Manager sees routes on interactive map
+  * Falls back to manual lat/lng if streamlit-folium not installed
 """
 import base64
 import datetime as dt
 import importlib
 import io
 import json
+import math
 import os
 import random
 import sqlite3
@@ -60,6 +58,14 @@ except Exception:
     Kenat = None
     HAS_KENAT = False
 
+try:
+    import folium
+    from streamlit_folium import st_folium
+    HAS_FOLIUM = True
+except Exception:
+    folium = st_folium = None
+    HAS_FOLIUM = False
+
 st.set_page_config(
     page_title="Fleet Command | Operations Platform",
     page_icon="🚚",
@@ -100,11 +106,7 @@ html, body, [class*="css"] {{
 }}
 header[data-testid="stHeader"] {{ background-color: transparent !important; }}
 footer, [data-testid="stDecoration"] {{ display: none !important; }}
-.block-container {{
-    padding-top: 1.4rem !important;
-    padding-bottom: 3rem !important;
-    max-width: 1560px;
-}}
+.block-container {{ padding-top: 1.4rem !important; padding-bottom: 3rem !important; max-width: 1560px; }}
 hr {{ border-color: {BORDER_DARK} !important; margin: 1.2rem 0 !important; }}
 
 .brand-header {{
@@ -145,14 +147,10 @@ div[data-testid="stMetric"] {{
     box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
     transition: transform 0.2s ease, border-color 0.2s ease;
 }}
-div[data-testid="stMetric"]:hover {{
-    transform: translateY(-2px);
-    border-color: rgba(212, 175, 55, 0.65);
-}}
+div[data-testid="stMetric"]:hover {{ transform: translateY(-2px); border-color: rgba(212, 175, 55, 0.65); }}
 div[data-testid="stMetric"] label {{
     color: {STONE_HEX} !important; font-size: 10.5px !important;
-    font-weight: 700 !important; text-transform: uppercase;
-    letter-spacing: 0.9px;
+    font-weight: 700 !important; text-transform: uppercase; letter-spacing: 0.9px;
 }}
 div[data-testid="stMetricValue"] {{
     color: {IVORY_HEX} !important; font-size: 19px !important;
@@ -163,8 +161,7 @@ div[data-testid="stMetricValue"] {{
     font-family: 'Cormorant Garamond', Georgia, serif !important;
     font-size: 1.55rem !important; font-weight: 700 !important;
     letter-spacing: 0.5px; color: {IVORY_HEX};
-    padding-bottom: 6px;
-    border-bottom: 1px solid rgba(212,175,55,0.28);
+    padding-bottom: 6px; border-bottom: 1px solid rgba(212,175,55,0.28);
     margin-bottom: 0.8rem;
 }}
 .stApp h4 {{ font-weight: 600 !important; letter-spacing: 0.2px; color: {IVORY_HEX}; }}
@@ -185,11 +182,6 @@ div[data-baseweb="tab-list"] {{
     border-radius: 9px !important; padding: 7px 13px !important;
     color: {STONE_HEX} !important; background-color: transparent !important;
     font-weight: 500; font-size: 12.5px !important;
-    transition: all 0.15s ease;
-}}
-.stTabs [data-baseweb="tab"]:hover {{
-    color: {IVORY_HEX} !important;
-    background-color: rgba(255,255,255,0.04) !important;
 }}
 .stTabs [aria-selected="true"] {{
     background: linear-gradient(135deg, rgba(212,175,55,0.18) 0%, rgba(212,175,55,0.06) 100%) !important;
@@ -201,19 +193,14 @@ div[role="radiogroup"] {{ gap: 6px !important; flex-wrap: wrap !important; }}
 div[role="radiogroup"] label {{
     background: {CARD_BLACK} !important; border: 1px solid {BORDER_DARK} !important;
     border-radius: 9px !important; padding: 7px 13px !important;
-    margin: 0 !important; transition: all 0.15s ease;
-}}
-div[role="radiogroup"] label:hover {{
-    background: rgba(255,255,255,0.04) !important;
+    margin: 0 !important;
 }}
 div[role="radiogroup"] label:has(input:checked) {{
     background: linear-gradient(135deg, rgba(212,175,55,0.18) 0%, rgba(212,175,55,0.06) 100%) !important;
     border-color: rgba(212,175,55,0.6) !important;
     color: {CASHMERE_HEX} !important; font-weight: 700 !important;
 }}
-div[role="radiogroup"] label p {{
-    font-size: 12.5px !important; margin: 0 !important; color: inherit !important;
-}}
+div[role="radiogroup"] label p {{ font-size: 12.5px !important; margin: 0 !important; color: inherit !important; }}
 
 section[data-testid="stSidebar"] {{
     background: linear-gradient(180deg, #0D0F13 0%, {BLACK_BG} 100%) !important;
@@ -226,53 +213,28 @@ section[data-testid="stSidebar"] {{
     border: 1px solid rgba(212,175,55,0.45);
 }}
 
-[data-testid="stDataFrame"] {{
-    border: 1px solid {BORDER_DARK}; border-radius: 12px;
-    overflow: hidden; box-shadow: 0 6px 18px rgba(0,0,0,0.35);
-}}
-[data-testid="stPlotlyChart"] {{
-    background: {CARD_BLACK}; border: 1px solid {BORDER_DARK};
-    border-radius: 14px; padding: 8px 8px 0;
-    box-shadow: 0 8px 22px rgba(0,0,0,0.45);
-}}
-[data-testid="stForm"] {{
-    background: {CARD_BLACK}; border: 1px solid {BORDER_DARK};
-    border-radius: 14px; padding: 18px;
-}}
-[data-testid="stExpander"] {{
-    background-color: {CARD_BLACK} !important;
-    border: 1px solid {BORDER_DARK} !important;
-    border-radius: 12px !important;
-}}
+[data-testid="stDataFrame"] {{ border: 1px solid {BORDER_DARK}; border-radius: 12px; overflow: hidden; }}
+[data-testid="stPlotlyChart"] {{ background: {CARD_BLACK}; border: 1px solid {BORDER_DARK}; border-radius: 14px; padding: 8px 8px 0; }}
+[data-testid="stForm"] {{ background: {CARD_BLACK}; border: 1px solid {BORDER_DARK}; border-radius: 14px; padding: 18px; }}
+[data-testid="stExpander"] {{ background-color: {CARD_BLACK} !important; border: 1px solid {BORDER_DARK} !important; border-radius: 12px !important; }}
 [data-testid="stAlert"] {{ border-radius: 10px; }}
 
 div[data-baseweb="input"], div[data-baseweb="select"] > div, div[data-baseweb="textarea"] {{
-    background: {ELEVATED_BLACK} !important;
-    border-color: {BORDER_DARK} !important; border-radius: 9px !important;
+    background: {ELEVATED_BLACK} !important; border-color: {BORDER_DARK} !important; border-radius: 9px !important;
 }}
 div[data-baseweb="input"]:focus-within,
 div[data-baseweb="select"] > div:focus-within,
 div[data-baseweb="textarea"]:focus-within {{
-    border-color: {CASHMERE_HEX} !important;
-    box-shadow: 0 0 0 3px rgba(212,175,55,0.14);
+    border-color: {CASHMERE_HEX} !important; box-shadow: 0 0 0 3px rgba(212,175,55,0.14);
 }}
 
 .stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {{
-    border-radius: 9px; font-weight: 600; transition: all 0.15s ease;
-    min-height: 38px;
+    border-radius: 9px; font-weight: 600; min-height: 38px;
 }}
-.stButton > button:hover {{ border-color: {CASHMERE_HEX}; color: {CASHMERE_HEX}; }}
 button[kind="primary"] {{
     background: linear-gradient(135deg, #D4AF37 0%, #B89024 100%) !important;
     color: {BLACK_BG} !important; font-weight: 700 !important;
     border: none !important; border-radius: 9px !important;
-}}
-.stDownloadButton > button {{
-    background: transparent; border: 1px solid rgba(212,175,55,0.45);
-    color: {CASHMERE_HEX};
-}}
-.stDownloadButton > button:hover {{
-    background: rgba(212,175,55,0.10); border-color: {CASHMERE_HEX};
 }}
 
 ::-webkit-scrollbar {{ width: 9px; height: 9px; }}
@@ -287,33 +249,23 @@ button[kind="primary"] {{
     background: linear-gradient(135deg, rgba(212,175,55,0.12), rgba(24,27,33,0.96));
     border: 1px solid rgba(212,175,55,0.32);
     border-radius: 16px; padding: 16px 22px; margin-bottom: 16px;
-    box-shadow: 0 10px 28px rgba(0,0,0,0.5);
 }}
 .erp-hero-title {{
     font-family: 'Cormorant Garamond', Georgia, serif;
-    font-size: 24px; font-weight: 700; letter-spacing: 2px;
-    color: {IVORY_HEX};
+    font-size: 24px; font-weight: 700; letter-spacing: 2px; color: {IVORY_HEX};
 }}
-.erp-hero-sub {{
-    font-size: 11px; letter-spacing: 1.6px; text-transform: uppercase;
-    color: {STONE_HEX}; margin-top: 3px;
-}}
+.erp-hero-sub {{ font-size: 11px; letter-spacing: 1.6px; text-transform: uppercase; color: {STONE_HEX}; margin-top: 3px; }}
 .erp-pill {{
-    background: rgba(16,185,129,0.12);
-    border: 1px solid rgba(16,185,129,0.45);
+    background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.45);
     color: {SAGE_HEX}; border-radius: 999px;
-    padding: 4px 12px; font-size: 11px; font-weight: 700;
-    letter-spacing: 0.6px;
+    padding: 4px 12px; font-size: 11px; font-weight: 700; letter-spacing: 0.6px;
 }}
 .erp-section {{
     display: flex; align-items: baseline; gap: 12px;
     margin: 22px 0 10px; padding-left: 12px;
     border-left: 3px solid {CASHMERE_HEX};
 }}
-.erp-section-title {{
-    font-size: 15px; font-weight: 700; color: {IVORY_HEX};
-    letter-spacing: 0.3px;
-}}
+.erp-section-title {{ font-size: 15px; font-weight: 700; color: {IVORY_HEX}; }}
 .erp-section-cap {{ font-size: 11.5px; color: {STONE_HEX}; }}
 .erp-kpis {{
     display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
@@ -325,24 +277,14 @@ button[kind="primary"] {{
     border-top: 2px solid rgba(212,175,55,0.55);
     border-radius: 14px; padding: 14px 16px;
     box-shadow: 0 8px 20px rgba(0,0,0,0.45);
-    transition: transform 0.2s ease;
 }}
-.erp-kpi:hover {{ transform: translateY(-2px); }}
 .erp-kpi.good {{ border-top-color: {SAGE_HEX}; }}
 .erp-kpi.warn {{ border-top-color: {AMBER_HEX}; }}
 .erp-kpi.bad {{ border-top-color: {RED_HEX}; }}
 .erp-kpi.info {{ border-top-color: {BLUE_HEX}; }}
-.erp-kpi-label {{
-    font-size: 10.5px; font-weight: 700; letter-spacing: 0.9px;
-    text-transform: uppercase; color: {STONE_HEX};
-}}
-.erp-kpi-value {{
-    font-size: 22px; font-weight: 700; color: {IVORY_HEX};
-    margin-top: 6px; font-variant-numeric: tabular-nums;
-}}
-.erp-kpi-sub {{
-    font-size: 11.5px; color: {STONE_HEX}; margin-top: 4px;
-}}
+.erp-kpi-label {{ font-size: 10.5px; font-weight: 700; letter-spacing: 0.9px; text-transform: uppercase; color: {STONE_HEX}; }}
+.erp-kpi-value {{ font-size: 22px; font-weight: 700; color: {IVORY_HEX}; margin-top: 6px; font-variant-numeric: tabular-nums; }}
+.erp-kpi-sub {{ font-size: 11.5px; color: {STONE_HEX}; margin-top: 4px; }}
 .erp-alert {{
     display: flex; gap: 12px; align-items: flex-start;
     background: {CARD_BLACK}; border: 1px solid {BORDER_DARK};
@@ -359,18 +301,14 @@ button[kind="primary"] {{
     .block-container {{ padding: 0.8rem 0.75rem 3rem 0.75rem !important; }}
     .brand-title {{ font-size: 18px !important; letter-spacing: 2px; }}
     .brand-sub {{ display: none; }}
-    div[data-testid="stMetricValue"] {{ font-size: 16px !important; }}
-    .erp-kpi-value {{ font-size: 18px; }}
     .stButton > button, .stFormSubmitButton > button {{ min-height: 44px; }}
-    div[role="radiogroup"] label {{
-        padding: 8px 10px !important; flex: 1 1 auto; justify-content: center;
-    }}
+    div[role="radiogroup"] label {{ padding: 8px 10px !important; flex: 1 1 auto; justify-content: center; }}
 }}
 </style>
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
-# Schema
+# Schema  ← NEW columns for map tracker
 # ---------------------------------------------------------------------------
 SCHEMA = {
     "Vehicles": ["Plate", "Type", "Make_Model", "Year", "Status", "Odometer",
@@ -382,9 +320,12 @@ SCHEMA = {
                  "Odometer", "Station", "Full_Tank", "Notes"],
     "Maintenance": ["Date", "Plate", "Type", "Description", "Cost", "Odometer",
                     "Vendor", "Next_Service_Km", "Next_Service_Date"],
+    # ▼▼▼ Trips: 7 new columns for map tracker ▼▼▼
     "Trips": ["Date", "Plate", "Driver", "From", "To", "Start_Km", "End_Km",
               "Distance", "Cargo", "Revenue", "Status", "Requested_By",
-              "Approval_Status", "Approved_By", "Approval_Note"],
+              "Approval_Status", "Approved_By", "Approval_Note",
+              "Start_Lat", "Start_Lng", "End_Lat", "End_Lng",
+              "Start_Time", "End_Time", "Route_KM"],
     "Tyres": ["Plate", "Position", "Serial_No", "Brand_Model", "Size",
               "Installed_Date", "Installed_Km", "Tread_Depth_mm", "Status",
               "Cost", "Notes"],
@@ -401,7 +342,8 @@ NUM_COLS = {
     "Drivers": [],
     "Fuel_Log": ["Liters", "Price_Per_L", "Total", "Odometer"],
     "Maintenance": ["Cost", "Odometer", "Next_Service_Km"],
-    "Trips": ["Start_Km", "End_Km", "Distance", "Revenue"],
+    "Trips": ["Start_Km", "End_Km", "Distance", "Revenue",
+              "Start_Lat", "Start_Lng", "End_Lat", "End_Lng", "Route_KM"],
     "Tyres": ["Installed_Km", "Tread_Depth_mm", "Cost"],
     "Spare_Parts": ["Qty_On_Hand", "Min_Qty", "Unit_Cost"],
     "Parts_Usage": ["Qty"],
@@ -414,7 +356,7 @@ DATE_COLS = {
     "Drivers": ["License_Expiry"],
     "Fuel_Log": ["Date"],
     "Maintenance": ["Date", "Next_Service_Date"],
-    "Trips": ["Date"],
+    "Trips": ["Date", "Start_Time", "End_Time"],
     "Tyres": ["Installed_Date"],
     "Spare_Parts": ["Last_Updated"],
     "Parts_Usage": ["Date"],
@@ -438,9 +380,10 @@ PART_CATEGORIES = ["Filters", "Brakes", "Engine", "Electrical", "Suspension",
 EXPENSE_CATEGORIES = ["Fuel", "Toll", "Parking", "Per Diem", "Hotel", "Repair", "Other"]
 
 LOCAL_DB = os.environ.get("FLEET_DB_PATH", "fleet_data.db")
+DEFAULT_MAP_CENTER = (9.03, 38.74)  # Addis Ababa, Ethiopia
 
 # ---------------------------------------------------------------------------
-# Ethiopian calendar (via kenat)
+# Ethiopian calendar
 # ---------------------------------------------------------------------------
 ETH_MONTHS = ["Meskerem", "Tikimt", "Hidar", "Tahsas", "Tir", "Yekatit",
               "Megabit", "Miazia", "Ginbot", "Sene", "Hamle", "Nehase", "Pagume"]
@@ -528,8 +471,7 @@ def eth_date_input(label, default=None, key=""):
                             value=int(ey), step=1, key=f"{key}_y")
     with c2:
         m = st.selectbox("Month", list(range(1, 14)), index=int(em) - 1,
-                         format_func=lambda x: ETH_MONTHS[x - 1],
-                         key=f"{key}_m")
+                         format_func=lambda x: ETH_MONTHS[x - 1], key=f"{key}_m")
     max_d = 6 if int(m) == 13 and int(y) % 4 == 3 else (5 if int(m) == 13 else 30)
     day_key = f"{key}_d"
     if day_key in st.session_state and st.session_state[day_key] > max_d:
@@ -540,6 +482,115 @@ def eth_date_input(label, default=None, key=""):
     greg = eth_to_greg(int(y), int(m), int(d))
     st.caption(f"↳ Gregorian: {greg.strftime('%a, %d %b %Y')}")
     return greg
+
+
+# ---------------------------------------------------------------------------
+# MAP TRACKER — haversine + interactive map picker
+# ---------------------------------------------------------------------------
+def haversine_km(lat1, lng1, lat2, lng2):
+    """Great-circle distance in km between two coordinates."""
+    try:
+        lat1, lng1, lat2, lng2 = (float(lat1), float(lng1),
+                                   float(lat2), float(lng2))
+    except (TypeError, ValueError):
+        return 0.0
+    if any(math.isnan(v) for v in [lat1, lng1, lat2, lng2]):
+        return 0.0
+    R = 6371.0
+    lat1, lng1, lat2, lng2 = map(math.radians, [lat1, lng1, lat2, lng2])
+    dlat = lat2 - lat1
+    dlng = lng2 - lng1
+    a = (math.sin(dlat / 2) ** 2 +
+         math.cos(lat1) * math.cos(lat2) * math.sin(dlng / 2) ** 2)
+    return 2 * R * math.asin(math.sqrt(a))
+
+
+def location_picker(prefix, center=None, initial=None, height=380):
+    """
+    Interactive map picker. Returns (lat, lng) once user has pinned, else None.
+    Pin persists in session_state under key `_pin_{prefix}`.
+    Falls back to manual lat/lng inputs if streamlit-folium isn't installed.
+    """
+    if center is None:
+        center = DEFAULT_MAP_CENTER
+
+    if not HAS_FOLIUM:
+        # Manual fallback
+        st.warning("Map unavailable — install `streamlit-folium` for the map. "
+                   "Enter coordinates manually:")
+        c1, c2 = st.columns(2)
+        lat = c1.number_input("Latitude", value=float(initial[0]) if initial else center[0],
+                              format="%.6f", key=f"{prefix}_lat_manual")
+        lng = c2.number_input("Longitude", value=float(initial[1]) if initial else center[1],
+                              format="%.6f", key=f"{prefix}_lng_manual")
+        return (lat, lng)
+
+    state_key = f"_pin_{prefix}"
+
+    m = folium.Map(location=list(center), zoom_start=8, height=height)
+    m.add_child(folium.LatLngPopup())
+
+    existing = st.session_state.get(state_key) or initial
+    if existing:
+        folium.Marker(
+            list(existing),
+            popup=f"📍 {existing[0]:.4f}, {existing[1]:.4f}",
+            icon=folium.Icon(color="orange", icon="map-pin"),
+        ).add_to(m)
+
+    try:
+        result = st_folium(m, use_container_width=True, height=height, key=prefix)
+    except Exception as e:
+        st.warning(f"Map error: {e}")
+        result = None
+
+    if result and result.get("last_clicked"):
+        lat = result["last_clicked"]["lat"]
+        lng = result["last_clicked"]["lng"]
+        st.session_state[state_key] = (lat, lng)
+        existing = (lat, lng)
+
+    pin = st.session_state.get(state_key)
+
+    if pin:
+        st.success(f"📍 Pinned: {pin[0]:.5f}, {pin[1]:.5f}")
+        if st.button("🗑️ Clear pin", key=f"{prefix}_clear"):
+            st.session_state.pop(state_key, None)
+            st.rerun()
+        return pin
+
+    st.caption("👆 Tap the map to pin your current location")
+    return None
+
+
+def route_map(start, end, route_km=None, height=380, key_suffix=""):
+    """Render a map showing start/end markers + connecting line."""
+    if not HAS_FOLIUM:
+        return
+    if start is None or end is None:
+        return
+
+    center = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]
+    zoom = 8
+    if abs(start[0] - end[0]) < 0.1 and abs(start[1] - end[1]) < 0.1:
+        zoom = 13
+
+    m = folium.Map(location=center, zoom_start=zoom, height=height)
+    folium.Marker(start, popup="🟢 Start",
+                  icon=folium.Icon(color="green", icon="play")).add_to(m)
+    folium.Marker(end, popup="🔴 End",
+                  icon=folium.Icon(color="red", icon="stop")).add_to(m)
+    folium.PolyLine([start, end], color=CASHMERE_HEX,
+                    weight=3, opacity=0.85, dash_array="6,6").add_to(m)
+
+    try:
+        st_folium(m, use_container_width=True, height=height,
+                  key=f"route_{key_suffix}")
+    except Exception:
+        pass
+
+    if route_km is not None and route_km > 0:
+        st.caption(f"📏 Straight-line distance: **{route_km:.1f} km**")
 
 
 # ---------------------------------------------------------------------------
@@ -562,8 +613,7 @@ def erp_kpi_html(items):
             f'<div class="{cls}">'
             f'<div class="erp-kpi-label">{label}</div>'
             f'<div class="erp-kpi-value">{value}</div>'
-            f'<div class="erp-kpi-sub">{sub}</div>'
-            f'</div>')
+            f'<div class="erp-kpi-sub">{sub}</div></div>')
     st.markdown('<div class="erp-kpis">' + "".join(cells) + "</div>",
                 unsafe_allow_html=True)
 
@@ -600,7 +650,7 @@ def fmt_val(v):
     if v is None:
         return ""
     if isinstance(v, (dt.date, dt.datetime, pd.Timestamp)):
-        return v.strftime("%Y-%m-%d")
+        return v.strftime("%Y-%m-%d %H:%M:%S" if isinstance(v, dt.datetime) else "%Y-%m-%d")
     return str(v)
 
 
@@ -646,7 +696,7 @@ def _frame_from_sqlite(df, title):
 
 
 # ---------------------------------------------------------------------------
-# Backend — Google Sheets or SQLite
+# Backend
 # ---------------------------------------------------------------------------
 def _has_gsheets():
     if not HAS_GS:
@@ -854,7 +904,51 @@ def notify(to_user, title, message, ntype="info"):
 
 
 # ---------------------------------------------------------------------------
-# Analysis
+# Trip state helpers (map tracker aware)
+# ---------------------------------------------------------------------------
+def _has_col(df, col):
+    return (not df.empty) and (col in df.columns)
+
+
+def get_ready_to_start(trips, driver_name):
+    """Approved trips not yet started (no Start_Lat)."""
+    if trips.empty:
+        return pd.DataFrame()
+    mine = trips[trips["Driver"].str.lower() == driver_name.lower()]
+    if mine.empty:
+        return pd.DataFrame()
+    approved = mine[mine["Approval_Status"].str.lower() == "approved"]
+    if approved.empty:
+        return pd.DataFrame()
+    if "Start_Lat" not in approved.columns:
+        return approved  # old schema, all approved trips are "ready"
+    return approved[approved["Start_Lat"].isna()]
+
+
+def get_in_progress(trips, driver_name=None):
+    """Trips with Start_Lat but no End_Lat."""
+    if trips.empty or "Start_Lat" not in trips.columns:
+        return pd.DataFrame()
+    d = trips if driver_name is None else \
+        trips[trips["Driver"].str.lower() == driver_name.lower()]
+    if d.empty:
+        return pd.DataFrame()
+    return d[d["Start_Lat"].notna() & d["End_Lat"].isna()]
+
+
+def get_completed_with_route(trips):
+    """Completed trips that have both start and end coordinates."""
+    if trips.empty or "Start_Lat" not in trips.columns:
+        return pd.DataFrame()
+    return trips[
+        trips["Start_Lat"].notna() &
+        trips["End_Lat"].notna() &
+        (trips["Status"].str.lower() == "completed")
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Analysis (unchanged)
 # ---------------------------------------------------------------------------
 def fuel_efficiency(fuel):
     if fuel.empty:
@@ -893,10 +987,10 @@ def detect_fuel_anomalies(fuel, vehicles, drop_pct=25.0, spike_pct=50.0):
             sev = "HIGH"
         if pd.notna(r.KmPerL) and baseline > 0:
             if r.KmPerL < baseline * (1 - drop_pct / 100.0):
-                reasons.append(f"Low economy {r.KmPerL:.2f} vs {baseline:.2f} km/L")
+                reasons.append(f"Low economy {r.KmPerL:.2f} vs {baseline:.2f}")
                 sev = "HIGH"
             elif r.KmPerL > baseline * (1 + spike_pct / 100.0):
-                reasons.append(f"High spike {r.KmPerL:.2f} vs {baseline:.2f} km/L")
+                reasons.append(f"High spike {r.KmPerL:.2f} vs {baseline:.2f}")
         if reasons:
             flags.append({
                 "Date": r.Date, "Plate": r.Plate, "Driver": r.Driver,
@@ -1005,9 +1099,10 @@ def alerts(d, soon=30):
 
 
 # ---------------------------------------------------------------------------
-# PDF report
+# PDF report — now includes route info
 # ---------------------------------------------------------------------------
-def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df, driver_df):
+def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df,
+              driver_df, trip_df=None):
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=landscape(A4),
                             leftMargin=14 * mm, rightMargin=14 * mm,
@@ -1078,6 +1173,10 @@ def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df, driver_
     if driver_df is not None and not driver_df.empty:
         add_table("Driver Performance", driver_df,
                   ["Driver", "Trips", "Km", "Revenue ETB", "Anomalies"])
+    if trip_df is not None and not trip_df.empty:
+        add_table("Completed Trips (with Routes)", trip_df,
+                  ["Date", "Plate", "Driver", "From", "To",
+                   "Route KM", "Odometer KM", "Distance"])
     if anom_df is not None and not anom_df.empty:
         add_table("Fuel Anomaly Flags", anom_df,
                   ["Date", "Plate", "Driver", "Liters", "KmPerL",
@@ -1156,7 +1255,7 @@ def gate(d):
 
 
 # ---------------------------------------------------------------------------
-# DRIVER PORTAL
+# DRIVER PORTAL — new Trips tab with map flow
 # ---------------------------------------------------------------------------
 def driver_portal(d, user):
     veh, trips, notifs = d["Vehicles"], d["Trips"], d["Notifications"]
@@ -1189,50 +1288,144 @@ def driver_portal(d, user):
                if not my_trips.empty else 0)
     approved = (int((my_trips["Approval_Status"].str.lower() == "approved").sum())
                 if not my_trips.empty else 0)
-    open_trips = (my_trips[(my_trips["Approval_Status"].str.lower() == "approved") &
-                           (my_trips["Status"].str.lower() != "completed")]
-                  if not my_trips.empty else pd.DataFrame())
+    in_progress = get_in_progress(trips, my_name)
+    ready_to_start = get_ready_to_start(trips, my_name)
 
     erp_kpi_html([
         ("Pending", str(pending), "Awaiting approval",
          "warn" if pending else ""),
-        ("Open Trips", str(len(open_trips)), "Ready to drive",
-         "good" if len(open_trips) else ""),
+        ("In Progress", str(len(in_progress)), "Currently driving",
+         "good" if len(in_progress) else ""),
+        ("Ready", str(len(ready_to_start)), "Approved, not started", ""),
         ("Lifetime", str(approved), "Approved trips", ""),
     ])
 
     tab_trips, tab_req, tab_fuel, tab_exp, tab_hist = st.tabs(
-        ["🚛 My Trips", "➕ Request", "⛽ Fuel", "💰 Expense", "📋 History"])
+        ["🚛 Trips", "➕ Request", "⛽ Fuel", "💰 Expense", "📋 History"])
 
+    # ─── 🚛 TRIPS TAB — MAP TRACKER FLOW ───
     with tab_trips:
-        if open_trips.empty:
-            st.info("No approved open trips to close.")
-        else:
-            for r in open_trips.itertuples():
+
+        # === 1. IN PROGRESS — driver needs to pin END location ===
+        if not in_progress.empty:
+            erp_section("🔵 In Progress",
+                        "Tap the map at your END location, then confirm")
+            for r in in_progress.itertuples():
                 with st.container(border=True):
                     st.markdown(f"**{r.Plate}** · {r.From} → {r.To}")
-                    st.caption(f"Start: {r.Start_Km:,.0f} km · Cargo: {r.Cargo or '–'}")
-                    with st.form(f"close_{r.row_id}"):
-                        ek = st.number_input(
-                            "End odometer (km)", min_value=0.0,
-                            value=float(max(r.Start_Km, d["odo"].get(r.Plate, 0))),
-                            step=1.0, format="%.0f")
-                        if st.form_submit_button("✓ Complete Trip", type="primary",
-                                                 use_container_width=True):
-                            if ek <= r.Start_Km:
-                                st.error("End km must exceed start km.")
-                            else:
-                                update_cells("Trips", int(r.row_id), {
-                                    "End_Km": ek,
-                                    "Distance": ek - r.Start_Km,
-                                    "Status": "Completed",
-                                })
-                                vrow = veh[veh["Plate"] == r.Plate]
-                                if not vrow.empty and ek > vrow.iloc[0]["Odometer"]:
-                                    update_cells("Vehicles", int(vrow.iloc[0]["row_id"]),
-                                                 {"Odometer": ek})
-                                flash(f"Completed: {ek - r.Start_Km:,.0f} km")
+                    start_time = eth_fmt(r.Start_Time) if pd.notna(r.Start_Time) else "?"
+                    st.caption(f"Started: {start_time} · "
+                               f"Start pin: ({r.Start_Lat:.4f}, {r.Start_Lng:.4f})")
 
+                    start_coords = (r.Start_Lat, r.Start_Lng)
+
+                    # Map centered on start location, zoomed appropriately
+                    st.markdown("##### 📍 Pin your END location")
+                    end_pin = location_picker(
+                        f"end_{r.row_id}",
+                        center=start_coords,
+                        initial=None,
+                    )
+
+                    if end_pin:
+                        e_lat, e_lng = end_pin
+                        route_km = haversine_km(r.Start_Lat, r.Start_Lng,
+                                                 e_lat, e_lng)
+
+                        st.markdown("##### 🗺️ Route preview")
+                        route_map(start_coords, (e_lat, e_lng),
+                                   route_km=route_km,
+                                   height=320,
+                                   key_suffix=f"drv_end_{r.row_id}")
+
+                        st.info(f"📏 **Auto-calculated distance: "
+                                f"{route_km:.1f} km** "
+                                f"(straight-line)")
+
+                        # Optional odometer
+                        odo_default = (float(r.Start_Km) + route_km
+                                       if pd.notna(r.Start_Km) and r.Start_Km > 0
+                                       else float(d["odo"].get(r.Plate, 0) + route_km))
+                        ek = st.number_input(
+                            "End odometer (optional — more accurate)",
+                            min_value=0.0, step=1.0, format="%.0f",
+                            value=odo_default,
+                            key=f"ek_{r.row_id}")
+
+                        odo_km = 0.0
+                        if ek > 0 and pd.notna(r.Start_Km) and r.Start_Km > 0:
+                            odo_km = ek - float(r.Start_Km)
+
+                        if st.button("✅ Complete Trip", type="primary",
+                                     use_container_width=True,
+                                     key=f"done_{r.row_id}"):
+                            final_km = odo_km if odo_km > 0 else route_km
+                            update_cells("Trips", int(r.row_id), {
+                                "End_Lat": e_lat,
+                                "End_Lng": e_lng,
+                                "End_Time": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                "Route_KM": round(route_km, 1),
+                                "Distance": round(final_km, 1),
+                                "End_Km": ek if ek > 0 else "",
+                                "Status": "Completed",
+                            })
+                            vrow = veh[veh["Plate"] == r.Plate]
+                            if not vrow.empty and ek > vrow.iloc[0]["Odometer"]:
+                                update_cells("Vehicles", int(vrow.iloc[0]["row_id"]),
+                                             {"Odometer": ek})
+                            flash(f"✅ Trip completed: {final_km:.0f} km")
+
+        # === 2. READY TO START — driver pins START location ===
+        if not ready_to_start.empty:
+            erp_section("🟢 Ready to Start",
+                        "Pick a trip, pin your START location, then start")
+            trip_opts = {
+                f"{r.Plate} · {r.From} → {r.To} · {eth_fmt(r.Date)}": r.row_id
+                for r in ready_to_start.itertuples()
+            }
+            sel = st.selectbox("Select trip to start",
+                               list(trip_opts.keys()),
+                               key="pick_to_start")
+            row_id = trip_opts[sel]
+            trip = ready_to_start[ready_to_start["row_id"] == row_id].iloc[0]
+
+            st.markdown(f"**{trip['Plate']}** · {trip['From']} → {trip['To']}")
+            st.caption(f"Cargo: {trip['Cargo'] or '–'} · "
+                       f"Date: {eth_fmt(trip['Date'])}")
+
+            st.markdown("##### 📍 Pin your START location")
+            start_pin = location_picker(f"start_{row_id}")
+
+            if start_pin:
+                s_lat, s_lng = start_pin
+                sk_default = float(d["odo"].get(trip["Plate"], 0))
+                sk = st.number_input(
+                    "Start odometer (optional)",
+                    min_value=0.0, step=1.0, format="%.0f",
+                    value=sk_default, key=f"sk_{row_id}")
+
+                if st.button("🚀 Start Trip", type="primary",
+                             use_container_width=True,
+                             key=f"start_{row_id}"):
+                    update_cells("Trips", int(row_id), {
+                        "Start_Lat": s_lat,
+                        "Start_Lng": s_lng,
+                        "Start_Time": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "Start_Km": sk if sk > 0 else "",
+                        "Status": "In Progress",
+                    })
+                    vrow = veh[veh["Plate"] == trip["Plate"]]
+                    if not vrow.empty and sk > vrow.iloc[0]["Odometer"]:
+                        update_cells("Vehicles", int(vrow.iloc[0]["row_id"]),
+                                     {"Odometer": sk})
+                    flash(f"🚀 Trip started from ({s_lat:.4f}, {s_lng:.4f})")
+
+        # === 3. Nothing actionable ===
+        if in_progress.empty and ready_to_start.empty:
+            erp_alert_html([("good", "No active trips",
+                            "Request a new trip below, or wait for manager approval.")])
+
+    # --- Request Trip (unchanged flow, but picker stays same) ---
     with tab_req:
         if not plates:
             st.warning("Ask your manager to add vehicles first.")
@@ -1254,9 +1447,13 @@ def driver_portal(d, user):
                             date, plate, my_name, frm, to, sk, "", 0,
                             cargo, 0, "Requested", my_name, "Pending",
                             "", "",
+                            "", "", "", "",  # Start/End Lat/Lng
+                            "", "",          # Start/End Time
+                            "",              # Route_KM
                         ])
                         flash(f"Request sent: {frm} → {to}")
 
+    # --- Fuel ---
     with tab_fuel:
         if not plates:
             st.warning("Ask your manager to add vehicles first.")
@@ -1288,6 +1485,7 @@ def driver_portal(d, user):
                                          {"Odometer": odo})
                         flash(f"Saved: {liters:g} L ({etb(liters * price)})")
 
+    # --- Expense ---
     with tab_exp:
         with st.form("mob_exp", clear_on_submit=True):
             date = eth_date_input("Date", key="exp_date")
@@ -1306,6 +1504,7 @@ def driver_portal(d, user):
                                            amount, receipt, "Pending", "", ""])
                     flash(f"Claim submitted: {etb(amount)}")
 
+    # --- History ---
     with tab_hist:
         if my_trips.empty:
             st.info("No trips under your name yet.")
@@ -1313,11 +1512,21 @@ def driver_portal(d, user):
             for r in my_trips.sort_values("Date", ascending=False).head(20).itertuples():
                 ap = str(r.Approval_Status).lower()
                 icon = "✅" if ap == "approved" else ("❌" if ap == "rejected" else "⏳")
+                st_str = str(r.Status or "").lower()
+                if st_str == "in progress":
+                    icon = "🔵"
+                elif st_str == "completed":
+                    icon = "✅"
                 date_str = eth_fmt(r.Date) if pd.notna(r.Date) else ""
                 with st.container(border=True):
                     st.markdown(f"{icon} **{r.Plate}** · {r.From} → {r.To}")
-                    st.caption(f"{date_str} · {r.Distance:,.0f} km · {r.Cargo or 'No cargo'}")
+                    route_note = ""
+                    if hasattr(r, "Route_KM") and pd.notna(r.Route_KM) and r.Route_KM > 0:
+                        route_note = f" · 🗺️ {r.Route_KM:.0f} km route"
+                    st.caption(f"{date_str} · {r.Distance:,.0f} km · "
+                               f"{r.Cargo or 'No cargo'}{route_note}")
 
+    # Notifications
     my_notifs = (notifs[notifs["To_User"].str.lower() == my_name.lower()]
                  if not notifs.empty else pd.DataFrame())
     unread = (my_notifs[my_notifs["Read_Status"].str.lower() == "unread"]
@@ -1357,6 +1566,7 @@ def page_dashboard(d, start, end):
     anoms = detect_fuel_anomalies(f, veh)
     pending = (int((trips["Approval_Status"].str.lower() == "pending").sum())
                if not trips.empty else 0)
+    in_progress = get_in_progress(trips)
 
     k = st.columns(5)
     k[0].metric("Active Vehicles",
@@ -1368,13 +1578,15 @@ def page_dashboard(d, start, end):
     k[4].metric("Net Margin", etb(net),
                 "positive" if net >= 0 else "negative")
 
-    k2 = st.columns(4)
+    k2 = st.columns(5)
     k2[0].metric("Avg Economy",
                  f"{avg_kmpl:.2f} km/L" if pd.notna(avg_kmpl) else "–")
     k2[1].metric("Cost / km",
                  f"ETB {(fuel_cost + maint_cost) / km:,.2f}" if km > 0 else "–")
     k2[2].metric("Pending Trips", pending)
-    k2[3].metric("Fuel Flags", len(anoms))
+    k2[3].metric("In Progress", len(in_progress),
+                 f"{len(in_progress)} driving" if len(in_progress) else "none")
+    k2[4].metric("Fuel Flags", len(anoms))
 
     erp_section("Fleet Health", "Vehicle scores out of 100")
     if not veh.empty:
@@ -1400,6 +1612,29 @@ def page_dashboard(d, start, end):
             tone = "bad" if r.Severity == "HIGH" else "warn"
             items.append((tone, f"{r.Who} — {r.Item}", r.Detail))
         erp_alert_html(items)
+
+    # Show live trips on map
+    if not in_progress.empty and HAS_FOLIUM:
+        erp_section("🗺️ Trips In Progress", "Live start locations")
+        for r in in_progress.itertuples():
+            with st.container(border=True):
+                st.markdown(f"**{r.Plate}** · {r.From} → {r.To} · "
+                            f"Driver: **{r.Driver}**")
+                started = eth_fmt(r.Start_Time) if pd.notna(r.Start_Time) else "?"
+                st.caption(f"Started: {started} · "
+                           f"Location: ({r.Start_Lat:.4f}, {r.Start_Lng:.4f})")
+                m = folium.Map(location=[r.Start_Lat, r.Start_Lng],
+                               zoom_start=10, height=280)
+                folium.Marker(
+                    [r.Start_Lat, r.Start_Lng],
+                    popup=f"{r.Plate} · {r.Driver}",
+                    icon=folium.Icon(color="blue", icon="truck"),
+                ).add_to(m)
+                try:
+                    st_folium(m, use_container_width=True, height=280,
+                              key=f"live_{r.row_id}")
+                except Exception:
+                    pass
 
     if HAS_PX:
         erp_section("Analytics")
@@ -1500,7 +1735,7 @@ def page_fuel(d):
     anoms = detect_fuel_anomalies(fuel, veh, drop_pct=drop_pct, spike_pct=spike_pct)
     if anoms.empty:
         erp_alert_html([("good", "No suspicious fill-ups",
-                        "All fuel transactions are within expected ranges.")])
+                        "All fuel transactions within expected ranges.")])
     else:
         adf = anoms.copy()
         adf["Date"] = adf["Date"].apply(
@@ -1586,7 +1821,7 @@ def page_maintenance(d):
 
 
 # ---------------------------------------------------------------------------
-# MANAGER: Trips
+# MANAGER: Trips — NOW WITH MAP VIEW TAB
 # ---------------------------------------------------------------------------
 def page_trips(d):
     veh, drv, trips = d["Vehicles"], d["Drivers"], d["Trips"]
@@ -1595,9 +1830,10 @@ def page_trips(d):
         st.info("Add a vehicle first (Vehicles page).")
         return
 
-    tab_appr, tab_rec, tab_hist = st.tabs(
-        ["✅ Pending Approval", "🛣️ Log Trip", "📋 History"])
+    tab_appr, tab_map, tab_rec, tab_hist = st.tabs(
+        ["✅ Pending Approval", "🗺️ Map View", "🛣️ Log Trip", "📋 History"])
 
+    # === Pending Approval (unchanged) ===
     with tab_appr:
         pending = (trips[trips["Approval_Status"].str.lower() == "pending"]
                    if not trips.empty else pd.DataFrame())
@@ -1642,6 +1878,126 @@ def page_trips(d):
                                "warning")
                         flash(f"Rejected {r.From} → {r.To}")
 
+    # === NEW: Map View — see routes of completed + in-progress trips ===
+    with tab_map:
+        if not HAS_FOLIUM:
+            st.warning("Install `streamlit-folium` to see the map. "
+                       "The route data is still saved to the sheet.")
+            # Fallback: show as table
+            routed = trips[(trips.get("Start_Lat", pd.Series()).notna())
+                          & (trips.get("End_Lat", pd.Series()).notna())] \
+                     if "Start_Lat" in trips.columns else pd.DataFrame()
+            if not routed.empty:
+                st.dataframe(routed[["Date", "Plate", "Driver", "From", "To",
+                                      "Route_KM", "Distance", "Status"]],
+                             hide_index=True, use_container_width=True)
+        else:
+            # Filters
+            c1, c2, c3 = st.columns(3)
+            only_completed = c1.checkbox("Completed only", value=True,
+                                         key="map_filter_completed")
+            all_plates = sorted(set(
+                trips["Plate"].dropna().astype(str).tolist())) \
+                if not trips.empty else []
+            plate_filter = c2.selectbox("Plate filter", ["All"] + all_plates,
+                                        key="map_plate_filter")
+            all_drivers = sorted(set(
+                trips["Driver"].dropna().astype(str).tolist())) \
+                if not trips.empty else []
+            driver_filter = c3.selectbox("Driver filter", ["All"] + all_drivers,
+                                         key="map_driver_filter")
+
+            # Determine trips to show
+            if "Start_Lat" not in trips.columns:
+                routed = pd.DataFrame()
+            else:
+                routed = trips[trips["Start_Lat"].notna() &
+                               trips["End_Lat"].notna()]
+                if only_completed:
+                    routed = routed[routed["Status"].str.lower() == "completed"]
+                if plate_filter != "All":
+                    routed = routed[routed["Plate"] == plate_filter]
+                if driver_filter != "All":
+                    routed = routed[routed["Driver"] == driver_filter]
+
+            # In progress trips
+            in_prog = get_in_progress(trips)
+            if plate_filter != "All":
+                in_prog = in_prog[in_prog["Plate"] == plate_filter]
+            if driver_filter != "All":
+                in_prog = in_prog[in_prog["Driver"] == driver_filter]
+
+            if routed.empty and in_prog.empty:
+                st.info("No routed trips match the filters.")
+            else:
+                # Summary
+                total_route = routed["Route_KM"].sum() \
+                    if "Route_KM" in routed.columns else 0
+                total_dist = routed["Distance"].sum() \
+                    if "Distance" in routed.columns else 0
+                erp_kpi_html([
+                    ("Trips Shown", str(len(routed) + len(in_prog)),
+                     f"{len(routed)} completed, {len(in_prog)} in progress", ""),
+                    ("Total Route KM", f"{total_route:,.0f} km",
+                     "Straight-line sum", ""),
+                    ("Total Distance", f"{total_dist:,.0f} km",
+                     "Actual driven", ""),
+                ])
+
+                # In progress trips
+                if not in_prog.empty:
+                    erp_section("🔵 In Progress Trips")
+                    for r in in_prog.itertuples():
+                        with st.container(border=True):
+                            st.markdown(f"**{r.Plate}** · {r.From} → {r.To} · "
+                                        f"Driver: **{r.Driver}**")
+                            st.caption(f"Started: {eth_fmt(r.Start_Time)} · "
+                                       f"Location: ({r.Start_Lat:.4f}, {r.Start_Lng:.4f})")
+                            m = folium.Map(location=[r.Start_Lat, r.Start_Lng],
+                                           zoom_start=10, height=300)
+                            folium.Marker(
+                                [r.Start_Lat, r.Start_Lng],
+                                popup=f"{r.Plate} · {r.Driver}",
+                                icon=folium.Icon(color="blue", icon="truck"),
+                            ).add_to(m)
+                            try:
+                                st_folium(m, use_container_width=True, height=300,
+                                          key=f"mgr_live_{r.row_id}")
+                            except Exception:
+                                pass
+
+                # Completed trips with routes
+                if not routed.empty:
+                    erp_section(f"🟢 Completed Trips ({len(routed)})",
+                                "Click a trip to see the route")
+                    for r in routed.sort_values("Date", ascending=False).head(30).itertuples():
+                        with st.container(border=True):
+                            st.markdown(
+                                f"**{r.Plate}** · {r.From} → {r.To} · "
+                                f"Driver: **{r.Driver}** · "
+                                f"🗓️ {eth_fmt(r.Date)}")
+                            # Distance metrics
+                            cols = st.columns(4)
+                            cols[0].metric("Route (straight)",
+                                           f"{r.Route_KM:.1f} km"
+                                           if pd.notna(r.Route_KM) else "–")
+                            cols[1].metric("Actual distance",
+                                           f"{r.Distance:,.0f} km"
+                                           if pd.notna(r.Distance) else "–")
+                            cols[2].metric("Revenue", etb(r.Revenue)
+                                           if pd.notna(r.Revenue) else "–")
+                            cols[3].metric("Status", r.Status)
+
+                            # Route map
+                            start = (r.Start_Lat, r.Start_Lng)
+                            end = (r.End_Lat, r.End_Lng)
+                            route_map(start, end,
+                                       route_km=r.Route_KM
+                                       if pd.notna(r.Route_KM) else None,
+                                       height=380,
+                                       key_suffix=f"mgr_done_{r.row_id}")
+
+    # === Log Trip (unchanged) ===
     with tab_rec:
         with st.form("trip_form", clear_on_submit=True):
             c1, c2, c3 = st.columns(3)
@@ -1669,6 +2025,9 @@ def page_trips(d):
                         date, plate, driver, frm, to, sk, ek if ek else "",
                         dist, cargo, rev, status, driver, "Approved",
                         "Manager", "",
+                        "", "", "", "",  # Start/End Lat/Lng
+                        "", "",          # Start/End Time
+                        "",              # Route_KM
                     ])
                     p = veh[veh["Plate"] == plate]
                     if not p.empty and ek > p.iloc[0]["Odometer"]:
@@ -1676,6 +2035,7 @@ def page_trips(d):
                                      {"Odometer": ek})
                     flash(f"Saved trip {frm} → {to} ({dist:,.0f} km)")
 
+    # === History (unchanged, but with route column) ===
     with tab_hist:
         if trips.empty:
             st.info("No trips yet.")
@@ -1684,9 +2044,14 @@ def page_trips(d):
             h["Date_EC"] = h["Date"].apply(eth_fmt)
             cols = ["Date_EC", "Plate", "Driver", "From", "To", "Distance",
                     "Cargo", "Revenue", "Status", "Approval_Status"]
+            if "Route_KM" in h.columns:
+                cols.insert(cols.index("Distance"), "Route_KM")
             st.dataframe(
-                h[cols].style.format({"Distance": "{:,.0f}", "Revenue": "{:,.0f}"},
-                                     na_rep="–"),
+                h[cols].style.format({
+                    "Distance": "{:,.0f}",
+                    "Route_KM": "{:,.0f}",
+                    "Revenue": "{:,.0f}",
+                }, na_rep="–"),
                 hide_index=True, use_container_width=True,
             )
 
@@ -2097,6 +2462,19 @@ def page_reports(d, start, end, period_label):
         erp_section("Driver Performance")
         st.dataframe(driver_df, hide_index=True, use_container_width=True)
 
+    # NEW: Completed trips with route
+    routed = get_completed_with_route(t)
+    trip_df = pd.DataFrame()
+    if not routed.empty:
+        trip_df = routed[["Date", "Plate", "Driver", "From", "To"]].copy()
+        trip_df["Route KM"] = routed["Route_KM"].values
+        trip_df["Odometer KM"] = (
+            routed["End_Km"] - routed["Start_Km"]).where(
+            routed["End_Km"].notna() & routed["Start_Km"].notna()).values
+        trip_df["Distance"] = routed["Distance"].values
+        erp_section(f"Completed Trips with Routes ({len(trip_df)})")
+        st.dataframe(trip_df, hide_index=True, use_container_width=True)
+
     anoms = detect_fuel_anomalies(f, d["Vehicles"])
     sp = d["Spare_Parts"]
     low_sp = (sp[sp["Qty_On_Hand"] <= sp["Min_Qty"]]
@@ -2119,7 +2497,7 @@ def page_reports(d, start, end, period_label):
             ("Flags", len(anoms)),
         ]
         pdf = build_pdf("Fleet Operations Report", period_label, kpis,
-                        rep, anoms, low_sp, driver_df)
+                        rep, anoms, low_sp, driver_df, trip_df)
         c2.download_button("📄 Download PDF", pdf,
                            f"fleet_report_{dt.date.today():%Y%m%d}.pdf",
                            "application/pdf", type="primary",
@@ -2151,6 +2529,7 @@ def main():
     user = st.session_state["_user"]
     today = dt.date.today()
     mode_lbl = "Google Sheets" if USE_GSHEETS else "SQLite"
+    map_lbl = "· Maps ✅" if HAS_FOLIUM else "· Maps ⚠️"
 
     st.markdown(f"""
     <div class="brand-header">
@@ -2163,7 +2542,9 @@ def main():
         </div>
         <div class="brand-date-pill">
             📅 {eth_today_str()}<br>
-            <span style="font-size:10px;color:{STONE_HEX};">GC: {today:%b %d, %Y} • {mode_lbl}</span>
+            <span style="font-size:10px;color:{STONE_HEX};">
+                GC: {today:%b %d, %Y} • {mode_lbl} {map_lbl}
+            </span>
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -2211,7 +2592,6 @@ def main():
         driver_portal(data, user)
         return
 
-    # Manager navigation — KEY first, LABEL second
     PAGES = [
         ("dash",  "📊 Dashboard"),
         ("fuel",  "⛽ Fuel"),
