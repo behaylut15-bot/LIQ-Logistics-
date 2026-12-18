@@ -1,19 +1,16 @@
 """
-FLEET COMMAND v5 - Eleganza HOMES Aesthetic
-============================================
-Design language matched to eleganza HOMES ERP:
-  * Deep black #090A0C + radial gradient
-  * Champagne gold #D4AF37 signature
-  * Emerald #10B981 for profit/health
-  * Cormorant Garamond serif headings + Plus Jakarta Sans body
-  * Gold-bordered cards, editorial date pill, restrained luxury
-Functionality:
-  * Google Sheets or SQLite backend
-  * Driver accounts (username + PIN) with mobile portal
-  * Trip request + manager approval
-  * Fuel theft detection, tyres, spare parts
-  * Vehicle health scoring, PDF reports
+FLEET COMMAND v5.1 - Eleganza HOMES Aesthetic
+=============================================
+Fixes:
+  * PAGES tuple order (KeyError on st.radio format_func)
+  * Ethiopian calendar now uses `kenat` library (accurate)
+
+Features:
+  * Google Sheets or SQLite backend (automatic)
+  * Manager + Driver roles (username + PIN)
+  * Fuel theft detection, health scores, PDF reports
   * Ethiopian calendar throughout
+  * Eleganza HOMES visual identity
 """
 import base64
 import datetime as dt
@@ -56,6 +53,13 @@ try:
 except Exception:
     HAS_PDF = False
 
+try:
+    from kenat import Kenat
+    HAS_KENAT = True
+except Exception:
+    Kenat = None
+    HAS_KENAT = False
+
 st.set_page_config(
     page_title="Fleet Command | Operations Platform",
     page_icon="🚚",
@@ -64,23 +68,23 @@ st.set_page_config(
 )
 
 # ---------------------------------------------------------------------------
-# ELEGANZA PALETTE
+# Eleganza palette
 # ---------------------------------------------------------------------------
 BLACK_BG = "#090A0C"
 CARD_BLACK = "#111317"
 ELEVATED_BLACK = "#181B21"
 BORDER_DARK = "#262A33"
 
-SAGE_HEX = "#10B981"       # emerald — health, profit
-CASHMERE_HEX = "#D4AF37"   # champagne gold — signature
-STONE_HEX = "#9CA3AF"      # muted neutral
-IVORY_HEX = "#F8FAFC"      # alabaster
+SAGE_HEX = "#10B981"
+CASHMERE_HEX = "#D4AF37"
+STONE_HEX = "#9CA3AF"
+IVORY_HEX = "#F8FAFC"
 AMBER_HEX = "#F59E0B"
 RED_HEX = "#EF4444"
 BLUE_HEX = "#38BDF8"
 
 # ---------------------------------------------------------------------------
-# CSS — Eleganza design system applied to Fleet Command
+# CSS — Eleganza design system
 # ---------------------------------------------------------------------------
 st.markdown(f"""
 <style>
@@ -103,14 +107,10 @@ footer, [data-testid="stDecoration"] {{ display: none !important; }}
 }}
 hr {{ border-color: {BORDER_DARK} !important; margin: 1.2rem 0 !important; }}
 
-/* ---------- Brand header ---------- */
 .brand-header {{
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+    display: flex; align-items: center; justify-content: space-between;
     background: linear-gradient(135deg, rgba(24,27,33,0.96) 0%, rgba(15,17,22,0.98) 100%);
-    padding: 16px 26px;
-    border-radius: 16px;
+    padding: 16px 26px; border-radius: 16px;
     border: 1px solid rgba(212, 175, 55, 0.25);
     border-left: 4px solid {CASHMERE_HEX};
     margin-bottom: 20px;
@@ -120,38 +120,26 @@ hr {{ border-color: {BORDER_DARK} !important; margin: 1.2rem 0 !important; }}
 .brand-left {{ display: flex; align-items: center; gap: 16px; }}
 .brand-title {{
     font-family: 'Cormorant Garamond', Georgia, serif !important;
-    font-size: 25px !important;
-    font-weight: 700 !important;
-    color: {IVORY_HEX} !important;
-    letter-spacing: 3.2px;
-    margin: 0 !important;
-    line-height: 1.05;
+    font-size: 25px !important; font-weight: 700 !important;
+    color: {IVORY_HEX} !important; letter-spacing: 3.2px;
+    margin: 0 !important; line-height: 1.05;
 }}
 .brand-title .accent {{ color: {CASHMERE_HEX}; font-size: 12px; letter-spacing: 3px; font-weight: 600; }}
 .brand-sub {{
-    font-size: 10.5px !important;
-    color: {STONE_HEX};
-    letter-spacing: 1.8px;
-    text-transform: uppercase;
-    margin-top: 4px;
-    font-weight: 600;
+    font-size: 10.5px !important; color: {STONE_HEX};
+    letter-spacing: 1.8px; text-transform: uppercase;
+    margin-top: 4px; font-weight: 600;
 }}
 .brand-date-pill {{
     background: rgba(212, 175, 55, 0.08);
     border: 1px solid rgba(212, 175, 55, 0.35);
-    color: {IVORY_HEX};
-    padding: 7px 15px;
-    border-radius: 24px;
-    font-size: 11.5px !important;
-    font-weight: 600;
-    text-align: right;
+    color: {IVORY_HEX}; padding: 7px 15px; border-radius: 24px;
+    font-size: 11.5px !important; font-weight: 600; text-align: right;
 }}
 
-/* ---------- Metric cards (auto-styled st.metric) ---------- */
 div[data-testid="stMetric"] {{
     background: linear-gradient(180deg, {ELEVATED_BLACK} 0%, {CARD_BLACK} 100%) !important;
-    padding: 15px 18px;
-    border-radius: 14px;
+    padding: 15px 18px; border-radius: 14px;
     border: 1px solid {BORDER_DARK};
     border-top: 2px solid rgba(212, 175, 55, 0.55);
     box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
@@ -162,26 +150,19 @@ div[data-testid="stMetric"]:hover {{
     border-color: rgba(212, 175, 55, 0.65);
 }}
 div[data-testid="stMetric"] label {{
-    color: {STONE_HEX} !important;
-    font-size: 10.5px !important;
-    font-weight: 700 !important;
-    text-transform: uppercase;
+    color: {STONE_HEX} !important; font-size: 10.5px !important;
+    font-weight: 700 !important; text-transform: uppercase;
     letter-spacing: 0.9px;
 }}
 div[data-testid="stMetricValue"] {{
-    color: {IVORY_HEX} !important;
-    font-size: 19px !important;
-    font-weight: 700 !important;
-    font-variant-numeric: tabular-nums;
+    color: {IVORY_HEX} !important; font-size: 19px !important;
+    font-weight: 700 !important; font-variant-numeric: tabular-nums;
 }}
 
-/* ---------- Headings (editorial serif with gold rule) ---------- */
 .stApp h3 {{
     font-family: 'Cormorant Garamond', Georgia, serif !important;
-    font-size: 1.55rem !important;
-    font-weight: 700 !important;
-    letter-spacing: 0.5px;
-    color: {IVORY_HEX};
+    font-size: 1.55rem !important; font-weight: 700 !important;
+    letter-spacing: 0.5px; color: {IVORY_HEX};
     padding-bottom: 6px;
     border-bottom: 1px solid rgba(212,175,55,0.28);
     margin-bottom: 0.8rem;
@@ -189,32 +170,21 @@ div[data-testid="stMetricValue"] {{
 .stApp h4 {{ font-weight: 600 !important; letter-spacing: 0.2px; color: {IVORY_HEX}; }}
 section[data-testid="stSidebar"] h3 {{
     font-family: 'Plus Jakarta Sans', sans-serif !important;
-    font-size: 10.5px !important;
-    letter-spacing: 1.6px;
-    text-transform: uppercase;
-    color: {STONE_HEX};
-    border-bottom: none;
-    padding-bottom: 0;
-    margin-bottom: 0.4rem;
+    font-size: 10.5px !important; letter-spacing: 1.6px;
+    text-transform: uppercase; color: {STONE_HEX};
+    border-bottom: none; padding-bottom: 0; margin-bottom: 0.4rem;
 }}
 
-/* ---------- Tabs (gold pill active) ---------- */
 div[data-baseweb="tab-list"] {{
-    gap: 6px !important;
-    background: {CARD_BLACK} !important;
-    padding: 7px;
-    border-radius: 12px;
-    border: 1px solid {BORDER_DARK};
-    flex-wrap: wrap;
+    gap: 6px !important; background: {CARD_BLACK} !important;
+    padding: 7px; border-radius: 12px;
+    border: 1px solid {BORDER_DARK}; flex-wrap: wrap;
     box-shadow: 0 4px 16px rgba(0,0,0,0.4);
 }}
 .stTabs [data-baseweb="tab"] {{
-    border-radius: 9px !important;
-    padding: 7px 13px !important;
-    color: {STONE_HEX} !important;
-    background-color: transparent !important;
-    font-weight: 500;
-    font-size: 12.5px !important;
+    border-radius: 9px !important; padding: 7px 13px !important;
+    color: {STONE_HEX} !important; background-color: transparent !important;
+    font-weight: 500; font-size: 12.5px !important;
     transition: all 0.15s ease;
 }}
 .stTabs [data-baseweb="tab"]:hover {{
@@ -223,20 +193,15 @@ div[data-baseweb="tab-list"] {{
 }}
 .stTabs [aria-selected="true"] {{
     background: linear-gradient(135deg, rgba(212,175,55,0.18) 0%, rgba(212,175,55,0.06) 100%) !important;
-    color: {CASHMERE_HEX} !important;
-    font-weight: 700 !important;
+    color: {CASHMERE_HEX} !important; font-weight: 700 !important;
     border: 1px solid rgba(212,175,55,0.6) !important;
 }}
 
-/* ---------- Radio nav (gold pill) ---------- */
 div[role="radiogroup"] {{ gap: 6px !important; flex-wrap: wrap !important; }}
 div[role="radiogroup"] label {{
-    background: {CARD_BLACK} !important;
-    border: 1px solid {BORDER_DARK} !important;
-    border-radius: 9px !important;
-    padding: 7px 13px !important;
-    margin: 0 !important;
-    transition: all 0.15s ease;
+    background: {CARD_BLACK} !important; border: 1px solid {BORDER_DARK} !important;
+    border-radius: 9px !important; padding: 7px 13px !important;
+    margin: 0 !important; transition: all 0.15s ease;
 }}
 div[role="radiogroup"] label:hover {{
     background: rgba(255,255,255,0.04) !important;
@@ -244,50 +209,35 @@ div[role="radiogroup"] label:hover {{
 div[role="radiogroup"] label:has(input:checked) {{
     background: linear-gradient(135deg, rgba(212,175,55,0.18) 0%, rgba(212,175,55,0.06) 100%) !important;
     border-color: rgba(212,175,55,0.6) !important;
-    color: {CASHMERE_HEX} !important;
-    font-weight: 700 !important;
+    color: {CASHMERE_HEX} !important; font-weight: 700 !important;
 }}
 div[role="radiogroup"] label p {{
-    font-size: 12.5px !important;
-    margin: 0 !important;
-    color: inherit !important;
+    font-size: 12.5px !important; margin: 0 !important; color: inherit !important;
 }}
 
-/* ---------- Sidebar ---------- */
 section[data-testid="stSidebar"] {{
     background: linear-gradient(180deg, #0D0F13 0%, {BLACK_BG} 100%) !important;
     border-right: 1px solid {BORDER_DARK};
 }}
 .user-badge {{
     background: linear-gradient(135deg, rgba(212,175,55,0.14), rgba(24,27,33,0.9));
-    color: {IVORY_HEX};
-    padding: 12px;
-    border-radius: 12px;
-    text-align: center;
-    font-weight: 700;
-    margin-bottom: 14px;
+    color: {IVORY_HEX}; padding: 12px; border-radius: 12px;
+    text-align: center; font-weight: 700; margin-bottom: 14px;
     border: 1px solid rgba(212,175,55,0.45);
 }}
 
-/* ---------- Tables, charts, forms as cards ---------- */
 [data-testid="stDataFrame"] {{
-    border: 1px solid {BORDER_DARK};
-    border-radius: 12px;
-    overflow: hidden;
-    box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+    border: 1px solid {BORDER_DARK}; border-radius: 12px;
+    overflow: hidden; box-shadow: 0 6px 18px rgba(0,0,0,0.35);
 }}
 [data-testid="stPlotlyChart"] {{
-    background: {CARD_BLACK};
-    border: 1px solid {BORDER_DARK};
-    border-radius: 14px;
-    padding: 8px 8px 0;
+    background: {CARD_BLACK}; border: 1px solid {BORDER_DARK};
+    border-radius: 14px; padding: 8px 8px 0;
     box-shadow: 0 8px 22px rgba(0,0,0,0.45);
 }}
 [data-testid="stForm"] {{
-    background: {CARD_BLACK};
-    border: 1px solid {BORDER_DARK};
-    border-radius: 14px;
-    padding: 18px;
+    background: {CARD_BLACK}; border: 1px solid {BORDER_DARK};
+    border-radius: 14px; padding: 18px;
 }}
 [data-testid="stExpander"] {{
     background-color: {CARD_BLACK} !important;
@@ -296,11 +246,9 @@ section[data-testid="stSidebar"] {{
 }}
 [data-testid="stAlert"] {{ border-radius: 10px; }}
 
-/* ---------- Inputs ---------- */
 div[data-baseweb="input"], div[data-baseweb="select"] > div, div[data-baseweb="textarea"] {{
     background: {ELEVATED_BLACK} !important;
-    border-color: {BORDER_DARK} !important;
-    border-radius: 9px !important;
+    border-color: {BORDER_DARK} !important; border-radius: 9px !important;
 }}
 div[data-baseweb="input"]:focus-within,
 div[data-baseweb="select"] > div:focus-within,
@@ -309,106 +257,73 @@ div[data-baseweb="textarea"]:focus-within {{
     box-shadow: 0 0 0 3px rgba(212,175,55,0.14);
 }}
 
-/* ---------- Buttons ---------- */
 .stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {{
-    border-radius: 9px;
-    font-weight: 600;
-    transition: all 0.15s ease;
+    border-radius: 9px; font-weight: 600; transition: all 0.15s ease;
     min-height: 38px;
 }}
 .stButton > button:hover {{ border-color: {CASHMERE_HEX}; color: {CASHMERE_HEX}; }}
 button[kind="primary"] {{
     background: linear-gradient(135deg, #D4AF37 0%, #B89024 100%) !important;
-    color: {BLACK_BG} !important;
-    font-weight: 700 !important;
-    border: none !important;
-    border-radius: 9px !important;
+    color: {BLACK_BG} !important; font-weight: 700 !important;
+    border: none !important; border-radius: 9px !important;
 }}
 .stDownloadButton > button {{
-    background: transparent;
-    border: 1px solid rgba(212,175,55,0.45);
+    background: transparent; border: 1px solid rgba(212,175,55,0.45);
     color: {CASHMERE_HEX};
 }}
 .stDownloadButton > button:hover {{
-    background: rgba(212,175,55,0.10);
-    border-color: {CASHMERE_HEX};
+    background: rgba(212,175,55,0.10); border-color: {CASHMERE_HEX};
 }}
 
-/* ---------- Scrollbars ---------- */
 ::-webkit-scrollbar {{ width: 9px; height: 9px; }}
 ::-webkit-scrollbar-track {{ background: #0D0F13; }}
 ::-webkit-scrollbar-thumb {{ background: #2B303B; border-radius: 6px; }}
 ::-webkit-scrollbar-thumb:hover {{ background: {CASHMERE_HEX}; }}
 ::selection {{ background: rgba(212,175,55,0.35); color: {IVORY_HEX}; }}
 
-/* ---------- ERP components ---------- */
 .erp-hero {{
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 16px;
-    flex-wrap: wrap;
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 16px; flex-wrap: wrap;
     background: linear-gradient(135deg, rgba(212,175,55,0.12), rgba(24,27,33,0.96));
     border: 1px solid rgba(212,175,55,0.32);
-    border-radius: 16px;
-    padding: 16px 22px;
-    margin-bottom: 16px;
+    border-radius: 16px; padding: 16px 22px; margin-bottom: 16px;
     box-shadow: 0 10px 28px rgba(0,0,0,0.5);
 }}
 .erp-hero-title {{
     font-family: 'Cormorant Garamond', Georgia, serif;
-    font-size: 24px;
-    font-weight: 700;
-    letter-spacing: 2px;
+    font-size: 24px; font-weight: 700; letter-spacing: 2px;
     color: {IVORY_HEX};
 }}
 .erp-hero-sub {{
-    font-size: 11px;
-    letter-spacing: 1.6px;
-    text-transform: uppercase;
-    color: {STONE_HEX};
-    margin-top: 3px;
+    font-size: 11px; letter-spacing: 1.6px; text-transform: uppercase;
+    color: {STONE_HEX}; margin-top: 3px;
 }}
 .erp-pill {{
     background: rgba(16,185,129,0.12);
     border: 1px solid rgba(16,185,129,0.45);
-    color: {SAGE_HEX};
-    border-radius: 999px;
-    padding: 4px 12px;
-    font-size: 11px;
-    font-weight: 700;
+    color: {SAGE_HEX}; border-radius: 999px;
+    padding: 4px 12px; font-size: 11px; font-weight: 700;
     letter-spacing: 0.6px;
 }}
 .erp-section {{
-    display: flex;
-    align-items: baseline;
-    gap: 12px;
-    margin: 22px 0 10px;
-    padding-left: 12px;
+    display: flex; align-items: baseline; gap: 12px;
+    margin: 22px 0 10px; padding-left: 12px;
     border-left: 3px solid {CASHMERE_HEX};
 }}
 .erp-section-title {{
-    font-size: 15px;
-    font-weight: 700;
-    color: {IVORY_HEX};
+    font-size: 15px; font-weight: 700; color: {IVORY_HEX};
     letter-spacing: 0.3px;
 }}
-.erp-section-cap {{
-    font-size: 11.5px;
-    color: {STONE_HEX};
-}}
+.erp-section-cap {{ font-size: 11.5px; color: {STONE_HEX}; }}
 .erp-kpis {{
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
-    gap: 12px;
-    margin: 6px 0 14px;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
+    gap: 12px; margin: 6px 0 14px;
 }}
 .erp-kpi {{
     background: linear-gradient(180deg, {ELEVATED_BLACK} 0%, {CARD_BLACK} 100%);
     border: 1px solid {BORDER_DARK};
     border-top: 2px solid rgba(212,175,55,0.55);
-    border-radius: 14px;
-    padding: 14px 16px;
+    border-radius: 14px; padding: 14px 16px;
     box-shadow: 0 8px 20px rgba(0,0,0,0.45);
     transition: transform 0.2s ease;
 }}
@@ -418,52 +333,28 @@ button[kind="primary"] {{
 .erp-kpi.bad {{ border-top-color: {RED_HEX}; }}
 .erp-kpi.info {{ border-top-color: {BLUE_HEX}; }}
 .erp-kpi-label {{
-    font-size: 10.5px;
-    font-weight: 700;
-    letter-spacing: 0.9px;
-    text-transform: uppercase;
-    color: {STONE_HEX};
+    font-size: 10.5px; font-weight: 700; letter-spacing: 0.9px;
+    text-transform: uppercase; color: {STONE_HEX};
 }}
 .erp-kpi-value {{
-    font-size: 22px;
-    font-weight: 700;
-    color: {IVORY_HEX};
-    margin-top: 6px;
-    font-variant-numeric: tabular-nums;
+    font-size: 22px; font-weight: 700; color: {IVORY_HEX};
+    margin-top: 6px; font-variant-numeric: tabular-nums;
 }}
 .erp-kpi-sub {{
-    font-size: 11.5px;
-    color: {STONE_HEX};
-    margin-top: 4px;
+    font-size: 11.5px; color: {STONE_HEX}; margin-top: 4px;
 }}
 .erp-alert {{
-    display: flex;
-    gap: 12px;
-    align-items: flex-start;
-    background: {CARD_BLACK};
-    border: 1px solid {BORDER_DARK};
+    display: flex; gap: 12px; align-items: flex-start;
+    background: {CARD_BLACK}; border: 1px solid {BORDER_DARK};
     border-left: 4px solid {CASHMERE_HEX};
-    border-radius: 10px;
-    padding: 10px 14px;
-    margin-bottom: 8px;
+    border-radius: 10px; padding: 10px 14px; margin-bottom: 8px;
 }}
 .erp-alert.bad {{ border-left-color: {RED_HEX}; }}
 .erp-alert.warn {{ border-left-color: {AMBER_HEX}; }}
 .erp-alert.good {{ border-left-color: {SAGE_HEX}; }}
 .erp-alert b {{ color: {IVORY_HEX}; font-size: 13px; }}
 .erp-alert span {{ color: {STONE_HEX}; font-size: 12px; }}
-.erp-insight {{
-    background: linear-gradient(90deg, rgba(212,175,55,0.10), rgba(24,27,33,0.95));
-    border: 1px solid rgba(212,175,55,0.30);
-    border-left: 4px solid {CASHMERE_HEX};
-    border-radius: 12px;
-    padding: 10px 16px;
-    margin: 6px 0;
-    color: {IVORY_HEX};
-    font-size: 13px;
-}}
 
-/* ---------- Mobile ---------- */
 @media (max-width: 768px) {{
     .block-container {{ padding: 0.8rem 0.75rem 3rem 0.75rem !important; }}
     .brand-title {{ font-size: 18px !important; letter-spacing: 2px; }}
@@ -471,7 +362,9 @@ button[kind="primary"] {{
     div[data-testid="stMetricValue"] {{ font-size: 16px !important; }}
     .erp-kpi-value {{ font-size: 18px; }}
     .stButton > button, .stFormSubmitButton > button {{ min-height: 44px; }}
-    div[role="radiogroup"] label {{ padding: 8px 10px !important; flex: 1 1 auto; justify-content: center; }}
+    div[role="radiogroup"] label {{
+        padding: 8px 10px !important; flex: 1 1 auto; justify-content: center;
+    }}
 }}
 </style>
 """, unsafe_allow_html=True)
@@ -532,8 +425,9 @@ DATE_COLS = {
 VEHICLE_TYPES = ["Truck", "Trailer", "Pickup", "Van", "Bus", "Car", "Motorbike", "Other"]
 MAINT_TYPES = ["Routine service", "Oil change", "Tyres", "Brakes", "Battery",
                "Engine repair", "Body work", "Electrical", "Other"]
-TYRE_POSITIONS = ["Front Left (FL)", "Front Right (FR)", "Rear Left Outer (RLO)",
-                  "Rear Left Inner (RLI)", "Rear Right Outer (RRO)", "Rear Right Inner (RRI)",
+TYRE_POSITIONS = ["Front Left (FL)", "Front Right (FR)",
+                  "Rear Left Outer (RLO)", "Rear Left Inner (RLI)",
+                  "Rear Right Outer (RRO)", "Rear Right Inner (RRI)",
                   "Drive Axle 2 Left Outer", "Drive Axle 2 Left Inner",
                   "Drive Axle 2 Right Outer", "Drive Axle 2 Right Inner",
                   "Trailer L1", "Trailer R1", "Trailer L2", "Trailer R2",
@@ -546,47 +440,46 @@ EXPENSE_CATEGORIES = ["Fuel", "Toll", "Parking", "Per Diem", "Hotel", "Repair", 
 LOCAL_DB = os.environ.get("FLEET_DB_PATH", "fleet_data.db")
 
 # ---------------------------------------------------------------------------
-# Ethiopian calendar (pure Python — no kenat dependency)
+# Ethiopian calendar (via kenat)
 # ---------------------------------------------------------------------------
 ETH_MONTHS = ["Meskerem", "Tikimt", "Hidar", "Tahsas", "Tir", "Yekatit",
               "Megabit", "Miazia", "Ginbot", "Sene", "Hamle", "Nehase", "Pagume"]
 
 
-def _meskerem1(ey):
-    gy = ey + 7
-    return dt.date(gy, 9, 12) if ey % 4 == 3 else dt.date(gy, 9, 11)
-
-
-def eth_to_greg(ey, em, ed):
-    return _meskerem1(ey) + dt.timedelta(days=(em - 1) * 30 + (ed - 1))
+@lru_cache(maxsize=50000)
+def _eth_parts(greg_date):
+    if not HAS_KENAT:
+        return (0, 0, 0)
+    try:
+        e = Kenat(greg_date).get_ethiopian()
+        return int(e['year']), int(e['month']), int(e['day'])
+    except Exception:
+        return (0, 0, 0)
 
 
 def greg_to_eth(g):
     if hasattr(g, "date") and not isinstance(g, dt.date):
         g = g.date()
     if isinstance(g, str):
-        g = dt.date.fromisoformat(g[:10])
-    ey = g.year - 7
-    if g < _meskerem1(ey):
-        ey -= 1
-    elif g >= _meskerem1(ey + 1):
-        ey += 1
-    offset = (g - _meskerem1(ey)).days
-    return ey, offset // 30 + 1, offset % 30 + 1
+        try:
+            g = dt.date.fromisoformat(g[:10])
+        except Exception:
+            return (0, 0, 0)
+    return _eth_parts(g)
 
 
-@lru_cache(maxsize=50000)
-def _eth_fmt_cached(ts_str):
+def eth_to_greg(ey, em, ed):
+    if not HAS_KENAT:
+        return dt.date.today()
     try:
-        g = dt.date.fromisoformat(ts_str)
-        ey, em, ed = greg_to_eth(g)
-        return f"{ed} {ETH_MONTHS[em - 1]} {ey}"
+        g = Kenat(f"{ey}/{em}/{ed}").get_gregorian()
+        return dt.date(int(g['year']), int(g['month']), int(g['day']))
     except Exception:
-        return ""
+        return dt.date.today()
 
 
 def eth_fmt(g):
-    if g is None or (isinstance(g, float) and pd.isna(g)):
+    if g is None:
         return ""
     try:
         if isinstance(g, pd.Timestamp):
@@ -597,13 +490,20 @@ def eth_fmt(g):
             g = g.date()
         elif isinstance(g, str):
             g = dt.date.fromisoformat(g[:10])
-        return _eth_fmt_cached(g.isoformat())
+        if not isinstance(g, dt.date):
+            return ""
+        ey, em, ed = _eth_parts(g)
+        if ey == 0:
+            return ""
+        return f"{ed} {ETH_MONTHS[em - 1]} {ey}"
     except Exception:
         return ""
 
 
 def eth_today_str():
     ey, em, ed = greg_to_eth(dt.date.today())
+    if ey == 0:
+        return ""
     return f"{ETH_MONTHS[em - 1]} {ed}, {ey} EC"
 
 
@@ -618,6 +518,8 @@ def eth_date_input(label, default=None, key=""):
         except Exception:
             default = dt.date.today()
     ey, em, ed = greg_to_eth(default)
+    if ey == 0:
+        ey, em, ed = 2017, 1, 1
 
     st.caption(f"🗓️ {label} (Ethiopian Calendar)")
     c1, c2, c3 = st.columns([1, 1.5, 1])
@@ -626,20 +528,22 @@ def eth_date_input(label, default=None, key=""):
                             value=int(ey), step=1, key=f"{key}_y")
     with c2:
         m = st.selectbox("Month", list(range(1, 14)), index=int(em) - 1,
-                         format_func=lambda x: ETH_MONTHS[x - 1], key=f"{key}_m")
+                         format_func=lambda x: ETH_MONTHS[x - 1],
+                         key=f"{key}_m")
+    max_d = 6 if int(m) == 13 and int(y) % 4 == 3 else (5 if int(m) == 13 else 30)
+    day_key = f"{key}_d"
+    if day_key in st.session_state and st.session_state[day_key] > max_d:
+        st.session_state[day_key] = max_d
     with c3:
-        max_d = 30
-        if int(m) == 13:
-            max_d = 6 if int(y) % 4 == 3 else 5
         d = st.number_input("Day", min_value=1, max_value=max_d,
-                            value=min(int(ed), max_d), step=1, key=f"{key}_d")
+                            value=min(int(ed), max_d), step=1, key=day_key)
     greg = eth_to_greg(int(y), int(m), int(d))
     st.caption(f"↳ Gregorian: {greg.strftime('%a, %d %b %Y')}")
     return greg
 
 
 # ---------------------------------------------------------------------------
-# UI helpers — Eleganza style
+# UI helpers
 # ---------------------------------------------------------------------------
 def erp_section(title, caption=""):
     cap = f'<span class="erp-section-cap">{caption}</span>' if caption else ""
@@ -650,33 +554,27 @@ def erp_section(title, caption=""):
 
 
 def erp_kpi_html(items):
-    """items = [(label, value, sub, tone), ...] — tone: '', 'good', 'warn', 'bad', 'info'"""
     cells = []
     for it in items:
         label, value, sub, tone = (list(it) + ["", "", "", ""])[:4]
+        cls = f"erp-kpi {tone}".strip()
         cells.append(
-            f'<div class="erp-kpi {tone}">'
+            f'<div class="{cls}">'
             f'<div class="erp-kpi-label">{label}</div>'
             f'<div class="erp-kpi-value">{value}</div>'
             f'<div class="erp-kpi-sub">{sub}</div>'
             f'</div>')
-    st.markdown('<div class="erp-kpis">' + "".join(cells) + "</div>", unsafe_allow_html=True)
+    st.markdown('<div class="erp-kpis">' + "".join(cells) + "</div>",
+                unsafe_allow_html=True)
 
 
 def erp_alert_html(items):
-    """items = [(tone, title, detail), ...] — tone: 'good' | 'warn' | 'bad'"""
     icons = {"bad": "⛔", "warn": "⚠️", "good": "✅", "info": "ℹ️"}
     html = "".join(
         f'<div class="erp-alert {t}"><div style="font-size:16px;">{icons.get(t, "•")}</div>'
         f'<div><b>{title}</b><br><span>{detail}</span></div></div>'
         for t, title, detail in items)
     st.markdown(html, unsafe_allow_html=True)
-
-
-def erp_insight_html(lines):
-    html = "".join(f'<div class="erp-insight">💡 {s}</div>' for s in lines)
-    if html:
-        st.markdown(html, unsafe_allow_html=True)
 
 
 def health_badge(score):
@@ -728,12 +626,27 @@ def _frame(raw, title):
             df[c] = pd.to_datetime(df[c].replace("", pd.NA), errors="coerce")
     for c in df.columns:
         if c not in NUM_COLS[title] and c not in DATE_COLS[title] and c != "row_id":
-            df[c] = df[c].astype(str).str.strip().replace({"nan": "", "<NA>": "", "None": ""})
+            df[c] = df[c].astype(str).str.strip().replace(
+                {"nan": "", "<NA>": "", "None": ""})
+    return df
+
+
+def _frame_from_sqlite(df, title):
+    for c in NUM_COLS[title]:
+        if c in df.columns:
+            df[c] = df[c].map(num)
+    for c in DATE_COLS[title]:
+        if c in df.columns:
+            df[c] = pd.to_datetime(df[c].replace("", pd.NA), errors="coerce")
+    for c in df.columns:
+        if c not in NUM_COLS[title] and c not in DATE_COLS[title] and c != "row_id":
+            df[c] = df[c].astype(str).str.strip().replace(
+                {"nan": "", "<NA>": "", "None": ""})
     return df
 
 
 # ---------------------------------------------------------------------------
-# Backend — Google Sheets OR SQLite
+# Backend — Google Sheets or SQLite
 # ---------------------------------------------------------------------------
 def _has_gsheets():
     if not HAS_GS:
@@ -779,7 +692,8 @@ def _install_retry():
                 delay = min(delay * 2, 20)
         inner._retrying = True
         return inner
-    for mod, cls in (("gspread.http_client", "HTTPClient"), ("gspread.client", "Client")):
+    for mod, cls in (("gspread.http_client", "HTTPClient"),
+                     ("gspread.client", "Client")):
         try:
             c = getattr(importlib.import_module(mod), cls)
         except Exception:
@@ -881,19 +795,6 @@ def load_all():
     return out
 
 
-def _frame_from_sqlite(df, title):
-    for c in NUM_COLS[title]:
-        if c in df.columns:
-            df[c] = df[c].map(num)
-    for c in DATE_COLS[title]:
-        if c in df.columns:
-            df[c] = pd.to_datetime(df[c].replace("", pd.NA), errors="coerce")
-    for c in df.columns:
-        if c not in NUM_COLS[title] and c not in DATE_COLS[title] and c != "row_id":
-            df[c] = df[c].astype(str).str.strip().replace({"nan": "", "<NA>": "", "None": ""})
-    return df
-
-
 def write_row(title, values):
     row = [fmt_val(v) for v in values]
     if USE_GSHEETS:
@@ -914,9 +815,11 @@ def update_cells(title, row_id, changes):
         return
     if USE_GSHEETS:
         headers = SCHEMA[title]
-        payload = [{"range": gspread.utils.rowcol_to_a1(int(row_id), headers.index(col) + 1),
-                    "values": [[fmt_val(val)]]}
-                   for col, val in changes.items()]
+        payload = [
+            {"range": gspread.utils.rowcol_to_a1(int(row_id), headers.index(col) + 1),
+             "values": [[fmt_val(val)]]}
+            for col, val in changes.items()
+        ]
         _ws(title).batch_update(payload, value_input_option="RAW")
     else:
         _init_sqlite()
@@ -965,8 +868,9 @@ def fuel_efficiency(fuel):
 
 def detect_fuel_anomalies(fuel, vehicles, drop_pct=25.0, spike_pct=50.0):
     if fuel.empty:
-        return pd.DataFrame(columns=["Date", "Plate", "Driver", "Liters", "Tank_L",
-                                     "KmPerL", "Expected", "Severity", "Reason"])
+        return pd.DataFrame(columns=["Date", "Plate", "Driver", "Liters",
+                                     "Tank_L", "KmPerL", "Expected",
+                                     "Severity", "Reason"])
     eff = fuel_efficiency(fuel)
     tank_map, exp_map = {}, {}
     if not vehicles.empty:
@@ -994,12 +898,14 @@ def detect_fuel_anomalies(fuel, vehicles, drop_pct=25.0, spike_pct=50.0):
             elif r.KmPerL > baseline * (1 + spike_pct / 100.0):
                 reasons.append(f"High spike {r.KmPerL:.2f} vs {baseline:.2f} km/L")
         if reasons:
-            flags.append({"Date": r.Date, "Plate": r.Plate, "Driver": r.Driver,
-                          "Liters": r.Liters,
-                          "Tank_L": tank if tank > 0 else float("nan"),
-                          "KmPerL": r.KmPerL,
-                          "Expected": baseline if baseline > 0 else float("nan"),
-                          "Severity": sev, "Reason": " | ".join(reasons)})
+            flags.append({
+                "Date": r.Date, "Plate": r.Plate, "Driver": r.Driver,
+                "Liters": r.Liters,
+                "Tank_L": tank if tank > 0 else float("nan"),
+                "KmPerL": r.KmPerL,
+                "Expected": baseline if baseline > 0 else float("nan"),
+                "Severity": sev, "Reason": " | ".join(reasons),
+            })
     out = pd.DataFrame(flags)
     if not out.empty:
         out = out.sort_values(["Severity", "Date"],
@@ -1099,7 +1005,7 @@ def alerts(d, soon=30):
 
 
 # ---------------------------------------------------------------------------
-# PDF report (ReportLab, Eleganza header)
+# PDF report
 # ---------------------------------------------------------------------------
 def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df, driver_df):
     buf = io.BytesIO()
@@ -1108,7 +1014,7 @@ def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df, driver_
                             topMargin=14 * mm, bottomMargin=14 * mm)
     styles = getSampleStyleSheet()
     story = [
-        Paragraph(f"<b>FLEET COMMAND</b>", styles["Title"]),
+        Paragraph("<b>FLEET COMMAND</b>", styles["Title"]),
         Paragraph(f"<i>{title}</i>", styles["Heading3"]),
         Paragraph(
             f"Period: {period_label} &nbsp;·&nbsp; "
@@ -1298,7 +1204,6 @@ def driver_portal(d, user):
     tab_trips, tab_req, tab_fuel, tab_exp, tab_hist = st.tabs(
         ["🚛 My Trips", "➕ Request", "⛽ Fuel", "💰 Expense", "📋 History"])
 
-    # --- Close trip ---
     with tab_trips:
         if open_trips.empty:
             st.info("No approved open trips to close.")
@@ -1328,7 +1233,6 @@ def driver_portal(d, user):
                                                  {"Odometer": ek})
                                 flash(f"Completed: {ek - r.Start_Km:,.0f} km")
 
-    # --- Request ---
     with tab_req:
         if not plates:
             st.warning("Ask your manager to add vehicles first.")
@@ -1353,7 +1257,6 @@ def driver_portal(d, user):
                         ])
                         flash(f"Request sent: {frm} → {to}")
 
-    # --- Fuel ---
     with tab_fuel:
         if not plates:
             st.warning("Ask your manager to add vehicles first.")
@@ -1385,7 +1288,6 @@ def driver_portal(d, user):
                                          {"Odometer": odo})
                         flash(f"Saved: {liters:g} L ({etb(liters * price)})")
 
-    # --- Expense ---
     with tab_exp:
         with st.form("mob_exp", clear_on_submit=True):
             date = eth_date_input("Date", key="exp_date")
@@ -1404,7 +1306,6 @@ def driver_portal(d, user):
                                            amount, receipt, "Pending", "", ""])
                     flash(f"Claim submitted: {etb(amount)}")
 
-    # --- History ---
     with tab_hist:
         if my_trips.empty:
             st.info("No trips under your name yet.")
@@ -1417,7 +1318,6 @@ def driver_portal(d, user):
                     st.markdown(f"{icon} **{r.Plate}** · {r.From} → {r.To}")
                     st.caption(f"{date_str} · {r.Distance:,.0f} km · {r.Cargo or 'No cargo'}")
 
-    # Notifications
     my_notifs = (notifs[notifs["To_User"].str.lower() == my_name.lower()]
                  if not notifs.empty else pd.DataFrame())
     unread = (my_notifs[my_notifs["Read_Status"].str.lower() == "unread"]
@@ -1458,7 +1358,6 @@ def page_dashboard(d, start, end):
     pending = (int((trips["Approval_Status"].str.lower() == "pending").sum())
                if not trips.empty else 0)
 
-    # Main KPIs
     k = st.columns(5)
     k[0].metric("Active Vehicles",
                 int((veh["Status"].str.lower() != "inactive").sum())
@@ -1477,7 +1376,6 @@ def page_dashboard(d, start, end):
     k2[2].metric("Pending Trips", pending)
     k2[3].metric("Fuel Flags", len(anoms))
 
-    # Fleet health board
     erp_section("Fleet Health", "Vehicle scores out of 100")
     if not veh.empty:
         today = dt.date.today()
@@ -1491,7 +1389,6 @@ def page_dashboard(d, start, end):
                           reason_html, tone))
         erp_kpi_html(items)
 
-    # Alerts
     erp_section("Action Center", "Live alerts across fleet")
     a = alerts(d)
     if a.empty:
@@ -1504,7 +1401,6 @@ def page_dashboard(d, start, end):
             items.append((tone, f"{r.Who} — {r.Item}", r.Detail))
         erp_alert_html(items)
 
-    # Charts
     if HAS_PX:
         erp_section("Analytics")
         c1, c2 = st.columns(2)
@@ -2256,7 +2152,6 @@ def main():
     today = dt.date.today()
     mode_lbl = "Google Sheets" if USE_GSHEETS else "SQLite"
 
-    # ---- Brand header ----
     st.markdown(f"""
     <div class="brand-header">
         <div class="brand-left">
@@ -2273,7 +2168,6 @@ def main():
     </div>
     """, unsafe_allow_html=True)
 
-    # ---- Sidebar ----
     with st.sidebar:
         st.markdown(f'<div class="user-badge">👤 {user["name"]}'
                     f'<br><span style="font-size:10.5px;color:{STONE_HEX};">'
@@ -2292,42 +2186,49 @@ def main():
                        ["This month", "Last 30 days", "This year", "All time"],
                        key="period")
         today_ts = pd.Timestamp(today)
-        start, end, period_label = {
-            "This month": (today_ts.replace(day=1), today_ts,
-                           f"{ETH_MONTHS[greg_to_eth(today)[1]-1]} {greg_to_eth(today)[0]} EC"),
+        ey_today, em_today, _ = greg_to_eth(today)
+        PERIODS = {
+            "This month": (
+                today_ts.replace(day=1), today_ts,
+                f"{ETH_MONTHS[em_today-1] if ey_today else 'Month'} {ey_today} EC"
+            ),
             "Last 30 days": (today_ts - pd.Timedelta(days=30), today_ts, "Last 30 days"),
-            "This year": (today_ts.replace(month=1, day=1), today_ts, "This year"),
+            "This year": (today_ts.replace(month=1, day=1), today_ts, "This calendar year"),
             "All time": (pd.Timestamp("2000-01-01"), pd.Timestamp("2100-01-01"), "All time"),
-        }[opt]
+        }
+        start, end, period_label = PERIODS[opt]
         st.info(f"**Active:** {period_label}")
 
         with st.expander("🔄 EC ↔ GC Converter"):
             conv_g = st.date_input("Pick Gregorian", value=today)
             ey, em, ed = greg_to_eth(conv_g)
-            st.success(f"**EC:** {ed} {ETH_MONTHS[em - 1]} {ey}")
+            if ey > 0:
+                st.success(f"**EC:** {ed} {ETH_MONTHS[em - 1]} {ey}")
+            else:
+                st.warning("Ethiopian calendar unavailable (install kenat)")
 
-    # ---- Route by role ----
     if user["role"].lower() == "driver":
         driver_portal(data, user)
         return
 
-    # ---- Manager navigation (radio → only active page runs) ----
+    # Manager navigation — KEY first, LABEL second
     PAGES = [
-        ("📊 Dashboard", "dash"),
-        ("⛽ Fuel", "fuel"),
-        ("🔧 Maintenance", "maint"),
-        ("🛣️ Trips", "trips"),
-        ("🛞 Tyres", "tyres"),
-        ("📦 Parts", "parts"),
-        ("💰 Expenses", "exp"),
-        ("🚛 Vehicles", "veh"),
-        ("🧑‍✈️ Drivers", "drv"),
-        ("📈 Reports", "rep"),
+        ("dash",  "📊 Dashboard"),
+        ("fuel",  "⛽ Fuel"),
+        ("maint", "🔧 Maintenance"),
+        ("trips", "🛣️ Trips"),
+        ("tyres", "🛞 Tyres"),
+        ("parts", "📦 Parts"),
+        ("exp",   "💰 Expenses"),
+        ("veh",   "🚛 Vehicles"),
+        ("drv",   "🧑‍✈️ Drivers"),
+        ("rep",   "📈 Reports"),
     ]
     labels_map = dict(PAGES)
-    keys = [k for _, k in PAGES]
+    keys = [k for k, _ in PAGES]
     if st.session_state.get("nav_main") not in keys:
         st.session_state["nav_main"] = keys[0]
+
     active = st.radio(
         "Section", keys,
         format_func=lambda k: labels_map[k],
