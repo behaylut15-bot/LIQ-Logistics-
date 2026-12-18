@@ -1,12 +1,16 @@
 """
-FLEET COMMAND v6.1 - Google Maps Integration
-=============================================
-NEW:
-  * Driver "🧭 Navigate" button → opens Google Maps turn-by-turn
-  * Manager "🗺️ View on Google Maps" → opens at exact coords
-  * Manager "🛣️ View Full Route" → shows start→end route
-  * Optional GOOGLE_MAPS_API_KEY in secrets → real driving distance
-  * Falls back to straight-line (haversine) if no key
+FLEET COMMAND v6.2 - Exact Location & Exact KM Delivery Platform
+================================================================
+Built for Furniture Delivery (7 Vehicles)
+Exact Location:
+  * Browser GPS (streamlit-geolocation) to 6 decimals
+  * Manual map pin fallback (Folium click)
+  * Auto-geocode fallback (Nominatim free)
+Exact KM:
+  1. Odometer diff (End_Km - Start_Km) = 100% exact vehicle km
+  2. Real road distance via Google Directions API (if key) OR OSRM free API
+  3. Haversine straight-line fallback
+Motion Graphics + Google Maps links + Waypoints
 """
 import base64
 import datetime as dt
@@ -18,8 +22,9 @@ import os
 import random
 import sqlite3
 import time
+import urllib.parse
+import urllib.request
 from functools import lru_cache
-from urllib.parse import quote as url_quote
 
 import pandas as pd
 import streamlit as st
@@ -74,7 +79,7 @@ except Exception:
     HAS_GEOLOC = False
 
 st.set_page_config(
-    page_title="Fleet Command | Delivery Platform",
+    page_title="Fleet Command | Exact Tracking",
     page_icon="🚚",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -95,15 +100,15 @@ AMBER_HEX = "#F59E0B"
 RED_HEX = "#EF4444"
 BLUE_HEX = "#38BDF8"
 
-# ---------------------------------------------------------------------------
-# Google Maps API key (optional — enables real road distance)
-# ---------------------------------------------------------------------------
+# Optional Google Maps API key (enables Google Directions exact road km)
 GOOGLE_MAPS_API_KEY = None
 try:
     GOOGLE_MAPS_API_KEY = st.secrets.get("GOOGLE_MAPS_API_KEY")
 except Exception:
     pass
 HAS_GMAPS_KEY = bool(GOOGLE_MAPS_API_KEY)
+
+DEFAULT_SHOWROOM_COORDS = (9.0300, 38.7400)  # Addis Ababa fallback
 
 # ---------------------------------------------------------------------------
 # Motion Graphics CSS
@@ -337,7 +342,6 @@ TASK_TYPES = ["Customer Delivery", "Supplier Pickup", "Warehouse Transfer",
               "Errand", "Maintenance Run", "Other"]
 
 LOCAL_DB = os.environ.get("FLEET_DB_PATH", "fleet_data.db")
-DEFAULT_MAP_CENTER = (9.03, 38.74)
 
 # ---------------------------------------------------------------------------
 # Ethiopian Calendar
@@ -420,7 +424,6 @@ def eth_date_input(label, default=None, key=""):
     ey, em, ed = greg_to_eth(default)
     if ey == 0:
         ey, em, ed = 2017, 1, 1
-
     st.caption(f"🗓️ {label} (Ethiopian Calendar)")
     c1, c2, c3 = st.columns([1, 1.5, 1])
     with c1:
@@ -442,84 +445,7 @@ def eth_date_input(label, default=None, key=""):
 
 
 # ---------------------------------------------------------------------------
-# Google Maps helpers (FREE tier — no API key needed)
-# ---------------------------------------------------------------------------
-def gmaps_view_url(lat, lng):
-    """Open Google Maps at a coordinate (works everywhere, no key)."""
-    try:
-        la, ln = float(lat), float(lng)
-        if la == 0 and ln == 0:
-            return None
-        return f"https://www.google.com/maps/search/?api=1&query={la:.6f},{ln:.6f}"
-    except Exception:
-        return None
-
-
-def gmaps_directions_url(origin=None, destination=None, dest_text=None):
-    """
-    origin/destination = (lat, lng) tuple.
-    OR dest_text = string address (Google Maps will geocode it for free).
-    Opens Google Maps app on phone → turn-by-turn navigation.
-    """
-    parts = ["https://www.google.com/maps/dir/?api=1"]
-    if origin:
-        try:
-            la, ln = float(origin[0]), float(origin[1])
-            if not (la == 0 and ln == 0):
-                parts.append(f"origin={la:.6f},{ln:.6f}")
-        except Exception:
-            pass
-    if destination:
-        try:
-            la, ln = float(destination[0]), float(destination[1])
-            if not (la == 0 and ln == 0):
-                parts.append(f"destination={la:.6f},{ln:.6f}")
-        except Exception:
-            pass
-    elif dest_text:
-        s = str(dest_text).strip()
-        if s:
-            parts.append(f"destination={url_quote(s)}")
-    parts.append("travelmode=driving")
-    return "&".join(parts)
-
-
-def google_directions_distance(origin, destination, api_key=None):
-    """REAL road distance via Google Directions API. Returns km or None."""
-    if not api_key:
-        return None
-    try:
-        import urllib.request
-        import urllib.parse
-        base = "https://maps.googleapis.com/maps/api/directions/json"
-        params = urllib.parse.urlencode({
-            "origin": f"{float(origin[0])},{float(origin[1])}",
-            "destination": f"{float(destination[0])},{float(destination[1])}",
-            "key": api_key,
-            "mode": "driving",
-        })
-        with urllib.request.urlopen(f"{base}?{params}", timeout=6) as resp:
-            data = json.loads(resp.read())
-        if data.get("status") == "OK" and data.get("routes"):
-            return data["routes"][0]["legs"][0]["distance"]["value"] / 1000.0
-    except Exception:
-        pass
-    return None
-
-
-def smart_distance(origin, destination, api_key=None):
-    """Try real road distance → fall back to haversine."""
-    if origin and destination and api_key:
-        d = google_directions_distance(origin, destination, api_key)
-        if d is not None and d > 0:
-            return d
-    if origin and destination:
-        return haversine_km(origin[0], origin[1], destination[0], destination[1])
-    return 0.0
-
-
-# ---------------------------------------------------------------------------
-# Map Helpers (Folium + haversine)
+# Exact Location & Exact KM Engine
 # ---------------------------------------------------------------------------
 def haversine_km(lat1, lng1, lat2, lng2):
     try:
@@ -529,9 +455,7 @@ def haversine_km(lat1, lng1, lat2, lng2):
         return 0.0
     if any(math.isnan(v) for v in [lat1, lng1, lat2, lng2]):
         return 0.0
-    if lat1 == 0 and lng1 == 0:
-        return 0.0
-    if lat2 == 0 and lng2 == 0:
+    if (lat1 == 0 and lng1 == 0) or (lat2 == 0 and lng2 == 0):
         return 0.0
     R = 6371.0
     lat1, lng1, lat2, lng2 = map(math.radians, [lat1, lng1, lat2, lng2])
@@ -542,23 +466,136 @@ def haversine_km(lat1, lng1, lat2, lng2):
     return 2 * R * math.asin(math.sqrt(a))
 
 
+def is_valid_coord(lat, lng):
+    try:
+        la, ln = float(lat), float(lng)
+        if math.isnan(la) or math.isnan(ln):
+            return False
+        if la == 0 and ln == 0:
+            return False
+        if abs(la) > 90 or abs(ln) > 180:
+            return False
+        return True
+    except Exception:
+        return False
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _google_directions_km(lat1, lng1, lat2, lng2, key):
+    try:
+        url = ("https://maps.googleapis.com/maps/api/directions/json?"
+               f"origin={lat1:.6f},{lng1:.6f}&destination={lat2:.6f},{lng2:.6f}"
+               f"&mode=driving&key={key}")
+        with urllib.request.urlopen(url, timeout=6) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if data.get("status") == "OK" and data.get("routes"):
+            return data["routes"][0]["legs"][0]["distance"]["value"] / 1000.0
+    except Exception:
+        pass
+    return None
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _osrm_road_km(lat1, lng1, lat2, lng2):
+    """Free real road driving distance via OSRM (OpenStreetMap) — no API key."""
+    try:
+        url = (f"http://router.project-osrm.org/route/v1/driving/"
+               f"{lng1:.6f},{lat1:.6f};{lng2:.6f},{lat2:.6f}?overview=false")
+        req = urllib.request.Request(url, headers={"User-Agent": "FleetCommand/6.2"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if data.get("code") == "Ok" and data.get("routes"):
+            return data["routes"][0]["distance"] / 1000.0
+    except Exception:
+        pass
+    return None
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def geocode_text(text):
+    """Free geocoding via Nominatim (OpenStreetMap). Returns (lat,lng) or None."""
+    if not text or not str(text).strip():
+        return None
+    q = str(text).strip()
+    if q.lower() in ("showroom", "warehouse"):
+        return DEFAULT_SHOWROOM_COORDS
+    try:
+        url = ("https://nominatim.openstreetmap.org/search?"
+               + urllib.parse.urlencode({"q": q + ", Ethiopia", "format": "json", "limit": 1}))
+        req = urllib.request.Request(url, headers={"User-Agent": "FleetCommand/6.2"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            arr = json.loads(resp.read().decode("utf-8"))
+        if arr:
+            return (float(arr[0]["lat"]), float(arr[0]["lon"]))
+    except Exception:
+        pass
+    return None
+
+
+def exact_road_distance(origin, destination):
+    """
+    Returns (km, source_label).
+    Priority: Google Directions (if key) -> OSRM free road routing -> Haversine.
+    """
+    if not (is_valid_coord(origin[0], origin[1]) and
+            is_valid_coord(destination[0], destination[1])):
+        return 0.0, "No coordinates"
+    lat1, lng1 = round(float(origin[0]), 5), round(float(origin[1]), 5)
+    lat2, lng2 = round(float(destination[0]), 5), round(float(destination[1]), 5)
+    if GOOGLE_MAPS_API_KEY:
+        d = _google_directions_km(lat1, lng1, lat2, lng2, GOOGLE_MAPS_API_KEY)
+        if d and d > 0:
+            return round(d, 1), "Google Directions (exact road)"
+    d = _osrm_road_km(lat1, lng1, lat2, lng2)
+    if d and d > 0:
+        return round(d, 1), "OSRM Road Routing (exact road)"
+    d = haversine_km(lat1, lng1, lat2, lng2)
+    return round(d, 1), "Straight-line (Haversine)"
+
+
+def gmaps_view_url(lat, lng):
+    if not is_valid_coord(lat, lng):
+        return None
+    return f"https://www.google.com/maps/search/?api=1&query={float(lat):.6f},{float(lng):.6f}"
+
+
+def gmaps_directions_url(origin=None, destination=None, dest_text=None):
+    parts = ["https://www.google.com/maps/dir/?api=1"]
+    if origin and is_valid_coord(origin[0], origin[1]):
+        parts.append(f"origin={float(origin[0]):.6f},{float(origin[1]):.6f}")
+    if destination and is_valid_coord(destination[0], destination[1]):
+        parts.append(f"destination={float(destination[0]):.6f},{float(destination[1]):.6f}")
+    elif dest_text:
+        parts.append(f"destination={urllib.parse.quote(str(dest_text))}")
+    parts.append("travelmode=driving")
+    return "&".join(parts)
+
+
+def get_current_location():
+    """Returns (lat, lng, accuracy) or (None, None, None)."""
+    if not HAS_GEOLOC:
+        return None, None, None
+    try:
+        gps = streamlit_geolocation()
+        if gps and gps.get("latitude") is not None and gps.get("longitude") is not None:
+            la, ln = float(gps["latitude"]), float(gps["longitude"])
+            if is_valid_coord(la, ln):
+                return la, ln, gps.get("accuracy")
+    except Exception:
+        pass
+    return None, None, None
+
+
+# ---------------------------------------------------------------------------
+# Map helpers
+# ---------------------------------------------------------------------------
 def route_map_simple(start, end, height=280, key_suffix=""):
-    if not HAS_FOLIUM or start is None or end is None:
-        return
-    if (start[0] == 0 and start[1] == 0) or (end[0] == 0 and end[1] == 0):
+    if not HAS_FOLIUM or not (is_valid_coord(start[0], start[1]) and
+                               is_valid_coord(end[0], end[1])):
         return
     center = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]
-    zoom = 8
     span = max(abs(start[0] - end[0]), abs(start[1] - end[1]))
-    if span < 0.05:
-        zoom = 14
-    elif span < 0.2:
-        zoom = 12
-    elif span < 0.5:
-        zoom = 11
-    elif span < 1.0:
-        zoom = 10
-
+    zoom = 14 if span < 0.05 else 12 if span < 0.2 else 11 if span < 0.5 else 10 if span < 1.0 else 8
     m = folium.Map(location=center, zoom_start=zoom, height=height)
     folium.Marker(start, popup="🟢 Start",
                   icon=folium.Icon(color="green", icon="play")).add_to(m)
@@ -573,23 +610,23 @@ def route_map_simple(start, end, height=280, key_suffix=""):
 
 
 def trip_trail_map(start, end, waypoints_df=None, current=None,
-                   height=340, key_suffix=""):
+                   height=320, key_suffix=""):
     if not HAS_FOLIUM:
         return
     pts = []
-    if start is not None and not (start[0] == 0 and start[1] == 0):
+    if start and is_valid_coord(start[0], start[1]):
         pts.append(start)
     if waypoints_df is not None and not waypoints_df.empty:
         for r in waypoints_df.itertuples():
             try:
                 la, ln = float(r.Lat), float(r.Lng)
-                if la != 0 or ln != 0:
+                if is_valid_coord(la, ln):
                     pts.append((la, ln))
             except Exception:
                 continue
-    if end is not None and not (end[0] == 0 and end[1] == 0):
+    if end and is_valid_coord(end[0], end[1]):
         pts.append(end)
-    elif current is not None and not (current[0] == 0 and current[1] == 0):
+    elif current and is_valid_coord(current[0], current[1]):
         pts.append(current)
     if not pts:
         return
@@ -600,38 +637,26 @@ def trip_trail_map(start, end, waypoints_df=None, current=None,
     if len(pts) > 1:
         span = max(max(p[0] for p in pts) - min(p[0] for p in pts),
                    max(p[1] for p in pts) - min(p[1] for p in pts))
-        if span < 0.05:
-            zoom = 14
-        elif span < 0.2:
-            zoom = 12
-        elif span < 0.5:
-            zoom = 11
-        elif span < 1.0:
-            zoom = 10
-
+        zoom = 14 if span < 0.05 else 12 if span < 0.2 else 11 if span < 0.5 else 10 if span < 1.0 else 8
     m = folium.Map(location=center, zoom_start=zoom, height=height)
-    if start is not None and not (start[0] == 0 and start[1] == 0):
+    if start and is_valid_coord(start[0], start[1]):
         folium.Marker(start, popup="🟢 Start",
                       icon=folium.Icon(color="green", icon="play")).add_to(m)
-    if end is not None and not (end[0] == 0 and end[1] == 0):
+    if end and is_valid_coord(end[0], end[1]):
         folium.Marker(end, popup="🔴 End",
                       icon=folium.Icon(color="red", icon="stop")).add_to(m)
-    elif current is not None and not (current[0] == 0 and current[1] == 0):
+    elif current and is_valid_coord(current[0], current[1]):
         folium.Marker(current, popup="🔵 Current",
                       icon=folium.Icon(color="blue", icon="truck")).add_to(m)
-
     if waypoints_df is not None and not waypoints_df.empty:
         for r in waypoints_df.itertuples():
             try:
                 la, ln = float(r.Lat), float(r.Lng)
-                if la != 0 or ln != 0:
-                    folium.CircleMarker(
-                        [la, ln], radius=3, color=CASHMERE_HEX,
-                        fill=True, fill_opacity=0.7,
-                    ).add_to(m)
+                if is_valid_coord(la, ln):
+                    folium.CircleMarker([la, ln], radius=3, color=CASHMERE_HEX,
+                                        fill=True, fill_opacity=0.75).add_to(m)
             except Exception:
                 continue
-
     if len(pts) > 1:
         folium.PolyLine(pts, color=CASHMERE_HEX, weight=3,
                         opacity=0.85, dash_array="6,6").add_to(m)
@@ -642,7 +667,7 @@ def trip_trail_map(start, end, waypoints_df=None, current=None,
 
 
 # ---------------------------------------------------------------------------
-# UI Helpers
+# UI helpers
 # ---------------------------------------------------------------------------
 def erp_section(title, caption=""):
     cap = f'<span class="erp-section-cap">{caption}</span>' if caption else ""
@@ -682,7 +707,7 @@ def health_badge(score):
 
 
 # ---------------------------------------------------------------------------
-# Data Helpers
+# Data helpers
 # ---------------------------------------------------------------------------
 def num(x):
     try:
@@ -985,7 +1010,42 @@ def notify(to_user, title, message, ntype="info"):
 
 
 # ---------------------------------------------------------------------------
-# Trip State Helpers (0.0-safe + status-driven)
+# Waypoint helpers
+# ---------------------------------------------------------------------------
+def get_waypoints_for_trip(d, trip_id):
+    wp = d.get("Trip_Waypoints", pd.DataFrame())
+    if wp.empty or "Trip_ID" not in wp.columns:
+        return pd.DataFrame()
+    try:
+        tid = int(float(trip_id))
+    except (TypeError, ValueError):
+        return pd.DataFrame()
+    wp = wp.copy()
+    wp["_tid"] = pd.to_numeric(wp["Trip_ID"], errors="coerce")
+    mine = wp[wp["_tid"] == tid].copy()
+    if mine.empty:
+        return mine
+    if "Timestamp" in mine.columns:
+        mine = mine.sort_values("Timestamp").reset_index(drop=True)
+    return mine
+
+
+def save_waypoint(d, trip_id, lat, lng, accuracy_m=None, notes=""):
+    now_str = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        write_row("Trip_Waypoints", [
+            str(int(float(trip_id))), now_str,
+            round(float(lat), 6), round(float(lng), 6),
+            round(float(accuracy_m), 1) if accuracy_m else "",
+            "", str(notes)[:100],
+        ])
+        return True
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Trip state helpers (0.0-safe + status-driven)
 # ---------------------------------------------------------------------------
 def _is_truthy_time(val):
     if val is None:
@@ -1033,16 +1093,13 @@ def get_in_progress(trips, driver_name=None):
 def get_completed_with_route(trips):
     if trips.empty or "Start_Lat" not in trips.columns or "End_Lat" not in trips.columns:
         return pd.DataFrame()
-    start_val = pd.to_numeric(trips["Start_Lat"], errors="coerce").fillna(0)
-    end_val = pd.to_numeric(trips["End_Lat"], errors="coerce").fillna(0)
-    return trips[
-        ((start_val != 0) | (end_val != 0)) &
-        (trips["Status"].str.lower() == "completed")
-    ]
+    start_ok = trips.apply(lambda r: is_valid_coord(r["Start_Lat"], r["Start_Lng"]), axis=1)
+    end_ok = trips.apply(lambda r: is_valid_coord(r["End_Lat"], r["End_Lng"]), axis=1)
+    return trips[(start_ok | end_ok) & (trips["Status"].str.lower() == "completed")]
 
 
 # ---------------------------------------------------------------------------
-# Fuel / Health / Alerts Analysis
+# Fuel / Health / Alerts
 # ---------------------------------------------------------------------------
 def fuel_efficiency(fuel):
     if fuel.empty:
@@ -1288,7 +1345,6 @@ def gate(d):
         return True
     drv = d["Drivers"]
     has_users = (not drv.empty) and drv["Username"].astype(str).str.strip().ne("").any()
-
     _, mid, _ = st.columns([1, 1.4, 1])
     with mid:
         st.markdown(f"""
@@ -1297,12 +1353,11 @@ def gate(d):
                 <div style="font-size:32px;">🚚</div>
                 <div>
                     <div class="brand-title">FLEET <span class="accent">COMMAND</span></div>
-                    <div class="brand-sub">Furniture Delivery • Ethiopia</div>
+                    <div class="brand-sub">Exact Location & KM • Furniture Delivery</div>
                 </div>
             </div>
         </div>
         """, unsafe_allow_html=True)
-
         if not has_users:
             st.info("👋 **First-time setup** — create your manager account.")
             with st.form("setup"):
@@ -1321,7 +1376,6 @@ def gate(d):
                                               username.strip(), pw, "Manager"])
                         flash(f"Account created for {name}.")
             return False
-
         with st.form("login"):
             username = st.text_input("Username", placeholder="Enter your username")
             pw = st.text_input("PIN / Password", type="password", placeholder="Enter PIN")
@@ -1344,20 +1398,8 @@ def gate(d):
     return False
 
 
-def get_current_location():
-    if not HAS_GEOLOC:
-        return None, None, None
-    try:
-        gps = streamlit_geolocation()
-        if gps and gps.get("latitude") is not None and gps.get("longitude") is not None:
-            return float(gps["latitude"]), float(gps["longitude"]), gps.get("accuracy")
-    except Exception:
-        pass
-    return None, None, None
-
-
 # ---------------------------------------------------------------------------
-# DRIVER PORTAL — with Google Maps Navigate buttons
+# DRIVER PORTAL — Exact Location & Exact KM
 # ---------------------------------------------------------------------------
 def driver_portal(d, user):
     veh, trips, notifs = d["Vehicles"], d["Trips"], d["Notifications"]
@@ -1369,7 +1411,7 @@ def driver_portal(d, user):
     <div class="erp-hero">
         <div>
             <div class="erp-hero-title">Welcome, {my_name}</div>
-            <div class="erp-hero-sub">Driver Portal • Tap to Start / End Delivery</div>
+            <div class="erp-hero-sub">Exact GPS + Exact KM Tracking</div>
         </div>
         <span class="erp-pill"><span class="live-dot"></span>DRIVER</span>
     </div>
@@ -1391,20 +1433,20 @@ def driver_portal(d, user):
     tab_active, tab_request, tab_fuel, tab_history = st.tabs(
         ["🚚 Active / Start", "➕ Request", "⛽ Fuel", "📋 History"])
 
-    # ══════════════════════════════════════════════════════════════
+    # ======================================================================
     # TAB 1: ACTIVE / START
-    # ══════════════════════════════════════════════════════════════
+    # ======================================================================
     with tab_active:
 
-        # A. IN PROGRESS
+        # --- A. IN PROGRESS ---
         if not in_progress.empty:
             for r in in_progress.itertuples():
-                started_str = eth_fmt(r.Start_Time) if pd.notna(r.Start_Time) else ""
+                started_str = ""
                 if pd.notna(r.Start_Time):
                     try:
                         started_str = r.Start_Time.strftime("%Y-%m-%d %H:%M")
                     except Exception:
-                        pass
+                        started_str = eth_fmt(r.Start_Time)
                 task_desc = r.Cargo or r.To or "Delivery"
                 cust = getattr(r, "Customer_Name", "") or ""
                 cust_line = f"👤 {cust}" if cust else ""
@@ -1432,85 +1474,136 @@ def driver_portal(d, user):
                 </div>
                 """, unsafe_allow_html=True)
 
-                # 🧭 NAVIGATE BUTTON (Google Maps turn-by-turn)
-                if r.To:
-                    nav_url = gmaps_directions_url(dest_text=r.To)
-                    st.link_button("🧭  NAVIGATE IN GOOGLE MAPS",
-                                   nav_url, use_container_width=True,
-                                   type="primary")
-                    st.caption(f"Opens Google Maps → turn-by-turn to *{r.To}*")
-
-                if gps_lat is not None:
-                    st.success(f"📍 GPS Ready: {gps_lat:.4f}, {gps_lng:.4f}")
+                # Show start exact coords
+                s_lat = getattr(r, "Start_Lat", 0.0) or 0.0
+                s_lng = getattr(r, "Start_Lng", 0.0) or 0.0
+                if is_valid_coord(s_lat, s_lng):
+                    st.caption(f"🟢 Start exact: **{float(s_lat):.6f}, {float(s_lng):.6f}**")
+                    st.link_button("🗺️ View Start on Google Maps",
+                                   gmaps_view_url(s_lat, s_lng),
+                                   use_container_width=True)
                 else:
-                    st.warning("📍 GPS not captured — tap END TRIP to retry")
+                    st.warning("⚠️ Start location not recorded")
 
-                manual_end = None
-                if gps_lat is None:
-                    with st.expander("📍 Pin END location manually"):
+                # Navigate button
+                if r.To:
+                    st.link_button("🧭  NAVIGATE IN GOOGLE MAPS",
+                                   gmaps_directions_url(dest_text=r.To),
+                                   use_container_width=True, type="primary")
+
+                # Live GPS & exact road KM preview
+                cur_coords = (gps_lat, gps_lng) if is_valid_coord(gps_lat, gps_lng) else None
+                if cur_coords is None:
+                    st.warning("📍 GPS not captured — tap below or pin manually")
+                    with st.expander("📍 Pin current location manually"):
                         c1, c2 = st.columns(2)
-                        manual_end = (
-                            c1.number_input("End Latitude", value=9.0300, format="%.5f",
-                                            key=f"melat_{r.row_id}"),
-                            c2.number_input("End Longitude", value=38.7400, format="%.5f",
-                                            key=f"melng_{r.row_id}"),
-                        )
+                        mlat = c1.number_input("Latitude", value=9.0300, format="%.6f",
+                                               key=f"mlat_{r.row_id}")
+                        mlng = c2.number_input("Longitude", value=38.7400, format="%.6f",
+                                               key=f"mlng_{r.row_id}")
+                        if st.button("💾 Save This Location", key=f"savepin_{r.row_id}",
+                                     use_container_width=True):
+                            if is_valid_coord(mlat, mlng):
+                                save_waypoint(d, r.row_id, mlat, mlng, notes="Manual pin")
+                                flash(f"📍 Location saved: {mlat:.6f}, {mlng:.6f}")
+                            else:
+                                st.error("Invalid coordinates")
+                else:
+                    st.success(f"📍 Current GPS: **{gps_lat:.6f}, {gps_lng:.6f}**"
+                               + (f" (±{gps_acc:.0f}m)" if gps_acc else ""))
+                    if is_valid_coord(s_lat, s_lng):
+                        road_km, src = exact_road_distance((s_lat, s_lng), cur_coords)
+                        st.info(f"📏 **Exact road distance so far: {road_km:.1f} km**  \n"
+                                f"_Source: {src}_")
+                    if st.button("📍 Update Location Waypoint", key=f"wp_{r.row_id}",
+                                 use_container_width=True):
+                        save_waypoint(d, r.row_id, gps_lat, gps_lng,
+                                      accuracy_m=gps_acc, notes="Live update")
+                        flash(f"📍 Waypoint saved: {gps_lat:.6f}, {gps_lng:.6f}")
+
+                # Waypoints & trail
+                my_wps = get_waypoints_for_trip(d, r.row_id)
+                if is_valid_coord(s_lat, s_lng):
+                    trip_trail_map(
+                        start=(s_lat, s_lng),
+                        end=None,
+                        waypoints_df=my_wps,
+                        current=cur_coords,
+                        height=260,
+                        key_suffix=f"drv_trail_{r.row_id}",
+                    )
+
+                # End Odometer (pre-filled exact estimate)
+                vrow = veh[veh["Plate"] == r.Plate]
+                cur_odo = float(vrow.iloc[0]["Odometer"]) if not vrow.empty else 0.0
+                start_km = getattr(r, "Start_Km", 0.0) or 0.0
+                est_road = 0.0
+                if is_valid_coord(s_lat, s_lng) and cur_coords:
+                    est_road, _ = exact_road_distance((s_lat, s_lng), cur_coords)
+                default_end_odo = (start_km + est_road) if (start_km > 0 and est_road > 0) else \
+                                  ((cur_odo + est_road) if (cur_odo > 0 and est_road > 0) else cur_odo)
+
+                st.markdown("##### 🏁 End Trip")
+                end_odo = st.number_input(
+                    "End Odometer (km) — auto-filled, adjust if needed",
+                    min_value=0.0, step=1.0, format="%.0f",
+                    value=float(default_end_odo),
+                    key=f"endodo_{r.row_id}")
 
                 # HUGE END TRIP BUTTON
-                if st.button("⏹️  END TRIP & REGISTER", type="primary",
+                if st.button("⏹️  END TRIP & REGISTER EXACT KM", type="primary",
                              use_container_width=True, key=f"end_{r.row_id}"):
-                    lat_use, lng_use, acc_use = gps_lat, gps_lng, gps_acc
-                    if lat_use is None:
-                        lat_use, lng_use, acc_use = get_current_location()
-                    if lat_use is None and manual_end is not None:
-                        lat_use, lng_use = manual_end
+                    lat_use, lng_use = gps_lat, gps_lng
+                    if not is_valid_coord(lat_use, lng_use):
+                        lat_use, lng_use, _ = get_current_location()
 
                     end_time = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                    straight_km = 0.0
-                    s_lat = getattr(r, "Start_Lat", 0.0) or 0.0
-                    s_lng = getattr(r, "Start_Lng", 0.0) or 0.0
-                    # Use Google Directions API if key exists → real road distance
-                    if (s_lat != 0 or s_lng != 0) and lat_use is not None:
-                        straight_km = smart_distance((s_lat, s_lng),
-                                                      (lat_use, lng_use),
-                                                      GOOGLE_MAPS_API_KEY)
-                        # If API returned straight_line, also store that separately
-                        if GOOGLE_MAPS_API_KEY:
-                            route_km = straight_km
-                        else:
-                            route_km = haversine_km(s_lat, s_lng, lat_use, lng_use)
-                    else:
-                        route_km = 0.0
 
-                    vrow = veh[veh["Plate"] == r.Plate]
-                    cur_odo = float(vrow.iloc[0]["Odometer"]) if not vrow.empty else 0.0
-                    s_km = getattr(r, "Start_Km", 0.0) or 0.0
-                    odo_km = max(cur_odo - s_km, 0.0) if (cur_odo > 0 and s_km > 0 and cur_odo > s_km) else 0.0
-                    final_dist = straight_km if straight_km > 0 else odo_km
+                    # Compute exact road distance
+                    road_km = 0.0
+                    src_used = "None"
+                    if is_valid_coord(s_lat, s_lng) and is_valid_coord(lat_use, lng_use):
+                        road_km, src_used = exact_road_distance((s_lat, s_lng),
+                                                                (lat_use, lng_use))
+                    # If GPS missing, try geocode destination
+                    if road_km == 0 and is_valid_coord(s_lat, s_lng) and r.To:
+                        dest_geo = geocode_text(r.To)
+                        if dest_geo:
+                            lat_use, lng_use = dest_geo
+                            road_km, src_used = exact_road_distance((s_lat, s_lng), dest_geo)
+
+                    # Exact odometer delta
+                    odo_delta = 0.0
+                    if end_odo > 0 and start_km > 0 and end_odo > start_km:
+                        odo_delta = end_odo - start_km
+
+                    # Choose final distance: odometer if valid, else road km
+                    if odo_delta > 0:
+                        final_dist = odo_delta
+                        dist_source = "Odometer (exact)"
+                    else:
+                        final_dist = road_km
+                        dist_source = src_used
 
                     update_cells("Trips", int(r.row_id), {
-                        "End_Lat": round(lat_use, 6) if lat_use is not None else "",
-                        "End_Lng": round(lng_use, 6) if lng_use is not None else "",
+                        "End_Lat": round(float(lat_use), 6) if is_valid_coord(lat_use, lng_use) else "",
+                        "End_Lng": round(float(lng_use), 6) if is_valid_coord(lat_use, lng_use) else "",
                         "End_Time": end_time,
-                        "Route_KM": round(route_km, 1) if route_km > 0 else "",
+                        "Route_KM": round(road_km, 1) if road_km > 0 else "",
                         "Distance": round(final_dist, 1) if final_dist > 0 else 0,
-                        "End_Km": cur_odo if cur_odo > 0 else "",
+                        "End_Km": end_odo if end_odo > 0 else "",
                         "Status": "Completed",
+                        "Approval_Note": f"Exact KM: {final_dist:.1f} ({dist_source})",
                     })
-                    flash(f"✅ Delivery Registered! Distance: {final_dist:.1f} km")
-
-                # Live mini map
-                if pd.notna(getattr(r, "Start_Lat", 0)) and (getattr(r, "Start_Lat", 0) or 0) != 0:
-                    start_c = (float(r.Start_Lat), float(r.Start_Lng))
-                    if gps_lat is not None:
-                        route_map_simple(start_c, (gps_lat, gps_lng), height=250,
-                                         key_suffix=f"drv_live_{r.row_id}")
-                        km_now = haversine_km(start_c[0], start_c[1], gps_lat, gps_lng)
-                        st.caption(f"📏 Distance so far: **{km_now:.1f} km**")
+                    if end_odo > cur_odo:
+                        if not vrow.empty:
+                            update_cells("Vehicles", int(vrow.iloc[0]["row_id"]),
+                                         {"Odometer": end_odo})
+                    flash(f"✅ Delivery Registered! Exact KM: {final_dist:.1f} ({dist_source})")
 
                 st.divider()
 
-        # B. READY TO START
+        # --- B. READY TO START ---
         if not ready.empty:
             if in_progress.empty:
                 erp_section("🟢 Ready to Start", "Tap the gold button to begin")
@@ -1542,58 +1635,65 @@ def driver_portal(d, user):
                 </div>
                 """, unsafe_allow_html=True)
 
-                # 🧭 PREVIEW DESTINATION IN GOOGLE MAPS
                 if r.To:
-                    prev_url = gmaps_directions_url(dest_text=r.To)
                     st.link_button("👁️  Preview Destination in Google Maps",
-                                   prev_url, use_container_width=True)
+                                   gmaps_directions_url(dest_text=r.To),
+                                   use_container_width=True)
 
-                if gps_lat is not None:
-                    st.success(f"📍 GPS Ready: {gps_lat:.4f}, {gps_lng:.4f}")
+                # Start GPS / fallback
+                start_coords = None
+                if is_valid_coord(gps_lat, gps_lng):
+                    start_coords = (gps_lat, gps_lng)
+                    st.success(f"📍 Start GPS Ready: **{gps_lat:.6f}, {gps_lng:.6f}**")
                 else:
-                    st.info("📍 Tap START TRIP — GPS will try automatically")
-
-                manual_start = None
-                if gps_lat is None:
-                    with st.expander("📍 Pin START location manually"):
+                    st.info("📍 GPS not captured — auto-geocoding From address or pin manually")
+                    # Auto geocode From (Showroom etc)
+                    geo_from = geocode_text(r.From or "Showroom")
+                    if geo_from:
+                        start_coords = geo_from
+                        st.success(f"📍 From address geocoded: {geo_from[0]:.5f}, {geo_from[1]:.5f}")
+                    with st.expander("📍 Pin START manually"):
                         c1, c2 = st.columns(2)
-                        manual_start = (
-                            c1.number_input("Start Latitude", value=9.0300, format="%.5f",
-                                            key=f"mslat_{r.row_id}"),
-                            c2.number_input("Start Longitude", value=38.7400, format="%.5f",
-                                            key=f"mslng_{r.row_id}"),
-                        )
+                        mlat = c1.number_input("Start Latitude", value=9.0300, format="%.6f",
+                                               key=f"mslat_{r.row_id}")
+                        mlng = c2.number_input("Start Longitude", value=38.7400, format="%.6f",
+                                               key=f"mslng_{r.row_id}")
+                        if is_valid_coord(mlat, mlng):
+                            start_coords = (mlat, mlng)
 
-                # HUGE START TRIP BUTTON
+                vrow = veh[veh["Plate"] == r.Plate]
+                cur_odo = float(vrow.iloc[0]["Odometer"]) if not vrow.empty else 0.0
+                start_odo = st.number_input(
+                    "Start Odometer (km) — auto-filled",
+                    min_value=0.0, step=1.0, format="%.0f",
+                    value=float(cur_odo), key=f"stodo_{r.row_id}")
+
                 if st.button("▶️  START TRIP NOW", type="primary",
                              use_container_width=True, key=f"start_{r.row_id}"):
-                    lat_use, lng_use, acc_use = gps_lat, gps_lng, gps_acc
-                    if lat_use is None:
-                        lat_use, lng_use, acc_use = get_current_location()
-                    if lat_use is None and manual_start is not None:
-                        lat_use, lng_use = manual_start
+                    lat_use, lng_use, _ = get_current_location()
+                    if not is_valid_coord(lat_use, lng_use):
+                        lat_use, lng_use = start_coords if start_coords else DEFAULT_SHOWROOM_COORDS
 
                     start_time = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                    vrow = veh[veh["Plate"] == r.Plate]
-                    start_km = float(vrow.iloc[0]["Odometer"]) if not vrow.empty else 0.0
-
                     update_cells("Trips", int(r.row_id), {
-                        "Start_Lat": round(lat_use, 6) if lat_use is not None else "",
-                        "Start_Lng": round(lng_use, 6) if lng_use is not None else "",
+                        "Start_Lat": round(float(lat_use), 6),
+                        "Start_Lng": round(float(lng_use), 6),
                         "Start_Time": start_time,
-                        "Start_Km": start_km,
+                        "Start_Km": start_odo if start_odo > 0 else cur_odo,
                         "Status": "In Progress",
                     })
-                    flash("🚀 Trip Started! Drive safely.")
+                    if start_odo > cur_odo and not vrow.empty:
+                        update_cells("Vehicles", int(vrow.iloc[0]["row_id"]),
+                                     {"Odometer": start_odo})
+                    flash(f"🚀 Started at {lat_use:.5f}, {lng_use:.5f}")
 
-        # C. EMPTY
         if in_progress.empty and ready.empty:
             erp_alert_html([("good", "No active deliveries",
                             "When your manager assigns a task, it will appear here.")])
 
-    # ══════════════════════════════════════════════════════════════
+    # ======================================================================
     # TAB 2: REQUEST
-    # ══════════════════════════════════════════════════════════════
+    # ======================================================================
     with tab_request:
         erp_section("➕ Request a Delivery", "Manager approves → START appears")
         if not plates:
@@ -1635,9 +1735,9 @@ def driver_portal(d, user):
                     st.markdown(f"**{r.To}** · {eth_fmt(r.Date)}")
                     st.caption(f"📦 {r.Cargo or '–'} · Waiting for approval")
 
-    # ══════════════════════════════════════════════════════════════
+    # ======================================================================
     # TAB 3: FUEL
-    # ══════════════════════════════════════════════════════════════
+    # ======================================================================
     with tab_fuel:
         erp_section("⛽ Log Fuel Fill-Up")
         if not plates:
@@ -1670,9 +1770,9 @@ def driver_portal(d, user):
                                          {"Odometer": odo})
                         flash(f"Saved: {liters:g} L ({etb(liters * price)})")
 
-    # ══════════════════════════════════════════════════════════════
+    # ======================================================================
     # TAB 4: HISTORY
-    # ══════════════════════════════════════════════════════════════
+    # ======================================================================
     with tab_history:
         erp_section("📋 My Recent Deliveries")
         my_trips = (trips[trips["Driver"].str.lower() == my_name.lower()]
@@ -1691,9 +1791,8 @@ def driver_portal(d, user):
                     icon, color = "❌", RED_HEX
                 else:
                     icon, color = "⏳", STONE_HEX
-
                 date_str = eth_fmt(r.Date) if pd.notna(r.Date) else ""
-                km_note = f" · {r.Distance:,.0f} km" if pd.notna(r.Distance) and r.Distance > 0 else ""
+                km_note = f" · {r.Distance:,.1f} km" if pd.notna(r.Distance) and r.Distance > 0 else ""
                 st.markdown(
                     f'<div class="erp-alert" style="border-left-color:{color};">'
                     f'<div><b>{icon} {r.Plate} · {r.From} → {r.To}</b>'
@@ -1732,7 +1831,6 @@ def page_dashboard(d, start, end):
     t = in_period(trips, "Date", start, end)
     completed_t = (t[t["Status"].str.lower() == "completed"]
                    if not t.empty else pd.DataFrame())
-
     fuel_cost = f["Total"].sum()
     maint_cost = m["Cost"].sum()
     km = completed_t["Distance"].sum() if not completed_t.empty else 0
@@ -1750,7 +1848,7 @@ def page_dashboard(d, start, end):
                 if not veh.empty else 0)
     k[1].metric("Deliveries Done", completed_count,
                 f"{len(in_progress)} live now")
-    k[2].metric("Total Distance", f"{km:,.0f} km")
+    k[2].metric("Exact Distance", f"{km:,.1f} km")
     k[3].metric("Fuel Spend", etb(fuel_cost), f"{f['Liters'].sum():,.0f} L")
     k[4].metric("Maintenance", etb(maint_cost), f"{len(m)} logs")
 
@@ -1772,8 +1870,7 @@ def page_dashboard(d, start, end):
                                              fuel, mnt, today)
             tone, label = health_badge(score)
             reason_html = " · ".join(reasons[:2]) if reasons else "✓ All clear"
-            items.append((f"🚛 {r.Plate}", f"{score} · {label}",
-                          reason_html, tone))
+            items.append((f"🚛 {r.Plate}", f"{score} · {label}", reason_html, tone))
         erp_kpi_html(items)
 
     erp_section("Action Center", "Live alerts across fleet")
@@ -1788,9 +1885,8 @@ def page_dashboard(d, start, end):
             items.append((tone, f"{r.Who} — {r.Item}", r.Detail))
         erp_alert_html(items)
 
-    # Active deliveries
     if not in_progress.empty:
-        erp_section("🚚 Active Deliveries", "On the road right now")
+        erp_section("🚚 Active Deliveries", "Exact coordinates & live trails")
         for r in in_progress.itertuples():
             with st.container(border=True):
                 st.markdown(
@@ -1802,34 +1898,40 @@ def page_dashboard(d, start, end):
                 started = eth_fmt(r.Start_Time) if pd.notna(r.Start_Time) else "?"
                 st.caption(f"🕐 Started: {started} · 📦 {r.Cargo or 'Delivery'}")
 
-                # 🗺️ Manager view on Google Maps
-                if pd.notna(getattr(r, "Start_Lat", 0)) and (getattr(r, "Start_Lat", 0) or 0) != 0:
+                s_lat = getattr(r, "Start_Lat", 0.0) or 0.0
+                s_lng = getattr(r, "Start_Lng", 0.0) or 0.0
+                if is_valid_coord(s_lat, s_lng):
+                    st.caption(f"🟢 Exact Start: **{float(s_lat):.6f}, {float(s_lng):.6f}**")
                     c1, c2 = st.columns(2)
-                    view_url = gmaps_view_url(r.Start_Lat, r.Start_Lng)
-                    if view_url:
-                        with c1:
-                            st.link_button("🗺️  View Start on Google Maps",
-                                           view_url, use_container_width=True)
+                    with c1:
+                        st.link_button("🗺️ View Start on Google Maps",
+                                       gmaps_view_url(s_lat, s_lng),
+                                       use_container_width=True)
                     if r.To:
-                        nav_url = gmaps_directions_url(dest_text=r.To)
                         with c2:
-                            st.link_button("🧭  View Destination",
-                                           nav_url, use_container_width=True)
-
-                if pd.notna(getattr(r, "Start_Lat", 0)) and (getattr(r, "Start_Lat", 0) or 0) != 0:
-                    if HAS_FOLIUM:
-                        m_map = folium.Map(location=[r.Start_Lat, r.Start_Lng],
-                                           zoom_start=11, height=240)
-                        folium.Marker(
-                            [r.Start_Lat, r.Start_Lng],
-                            popup=f"🚚 {r.Plate}",
-                            icon=folium.Icon(color="green", icon="play"),
-                        ).add_to(m_map)
+                            st.link_button("🧭 Destination Route",
+                                           gmaps_directions_url(dest_text=r.To),
+                                           use_container_width=True)
+                    wp_df = get_waypoints_for_trip(d, r.row_id)
+                    current = None
+                    if not wp_df.empty:
                         try:
-                            st_folium(m_map, use_container_width=True, height=240,
-                                      key=f"live_{r.row_id}")
+                            last = wp_df.iloc[-1]
+                            if is_valid_coord(last.Lat, last.Lng):
+                                current = (float(last.Lat), float(last.Lng))
                         except Exception:
                             pass
+                    trip_trail_map(
+                        start=(s_lat, s_lng),
+                        end=None,
+                        waypoints_df=wp_df,
+                        current=current,
+                        height=260,
+                        key_suffix=f"dash_live_{r.row_id}",
+                    )
+                    if current:
+                        road_km, src = exact_road_distance((s_lat, s_lng), current)
+                        st.caption(f"📏 Current road distance: **{road_km:.1f} km** ({src})")
 
     if HAS_PX:
         erp_section("Analytics")
@@ -1885,11 +1987,9 @@ def page_deliveries(d):
     if not plates:
         st.info("Add a vehicle first (Fleet page).")
         return
-
     tab_create, tab_pending, tab_active, tab_history = st.tabs(
         ["📋 Create Task", "⏳ Pending Approval", "🚚 Active", "📚 History"])
 
-    # CREATE TASK
     with tab_create:
         erp_section("📋 Create Delivery Task",
                     "Assign directly — driver's START button appears immediately")
@@ -1927,7 +2027,6 @@ def page_deliveries(d):
                            f"{task_type}: {frm} → {to} — {cargo}", "info")
                     flash(f"✅ Task assigned to {driver}")
 
-    # PENDING APPROVAL
     with tab_pending:
         pending = (trips[trips["Approval_Status"].str.lower() == "pending"]
                    if not trips.empty else pd.DataFrame())
@@ -1943,7 +2042,6 @@ def page_deliveries(d):
                         unsafe_allow_html=True)
                     st.caption(f"Driver: {r.Driver} · Date: {eth_fmt(r.Date)} · "
                                f"📦 {r.Cargo or '–'}")
-                    # 🗺️ Preview destination in Google Maps
                     if r.To:
                         st.link_button("👁️  Preview Destination in Google Maps",
                                        gmaps_directions_url(dest_text=r.To),
@@ -1970,14 +2068,13 @@ def page_deliveries(d):
                                f"Your trip to {r.To} was rejected.", "warning")
                         flash(f"Rejected {r.To}")
 
-    # ACTIVE
     with tab_active:
         active = get_in_progress(trips)
         if active.empty:
             erp_alert_html([("good", "No active deliveries",
                             "All drivers are idle or finished.")])
         else:
-            erp_section(f"🚚 {len(active)} Active Deliveries", "On the road now")
+            erp_section(f"🚚 {len(active)} Active Deliveries", "Exact coordinates & trails")
             for r in active.itertuples():
                 with st.container(border=True):
                     st.markdown(
@@ -1987,40 +2084,59 @@ def page_deliveries(d):
                     started = eth_fmt(r.Start_Time) if pd.notna(r.Start_Time) else "?"
                     st.caption(f"🕐 Started: {started} · 📦 {r.Cargo or 'Delivery'}")
 
-                    # 🗺️ Google Maps quick buttons
-                    if pd.notna(getattr(r, "Start_Lat", 0)) and (getattr(r, "Start_Lat", 0) or 0) != 0:
-                        c1, c2 = st.columns(2)
-                        view_url = gmaps_view_url(r.Start_Lat, r.Start_Lng)
-                        if view_url:
-                            with c1:
-                                st.link_button("🗺️  View Start",
-                                               view_url, use_container_width=True)
-                        if r.To:
-                            with c2:
-                                st.link_button("🧭  Destination",
+                    s_lat = getattr(r, "Start_Lat", 0.0) or 0.0
+                    s_lng = getattr(r, "Start_Lng", 0.0) or 0.0
+                    wp_df = get_waypoints_for_trip(d, r.row_id)
+                    current = None
+                    if not wp_df.empty:
+                        try:
+                            last = wp_df.iloc[-1]
+                            if is_valid_coord(last.Lat, last.Lng):
+                                current = (float(last.Lat), float(last.Lng))
+                        except Exception:
+                            pass
+
+                    if is_valid_coord(s_lat, s_lng):
+                        st.caption(f"🟢 Exact Start: **{float(s_lat):.6f}, {float(s_lng):.6f}**")
+                        c1, c2, c3 = st.columns(3)
+                        with c1:
+                            st.link_button("🗺️ Start",
+                                           gmaps_view_url(s_lat, s_lng),
+                                           use_container_width=True)
+                        with c2:
+                            if current:
+                                st.link_button("📍 Current",
+                                               gmaps_view_url(current[0], current[1]),
+                                               use_container_width=True)
+                        with c3:
+                            if r.To:
+                                st.link_button("🧭 Destination",
                                                gmaps_directions_url(dest_text=r.To),
                                                use_container_width=True)
-                        st.caption(f"📍 Start: {r.Start_Lat:.4f}, {r.Start_Lng:.4f}")
 
-                    if pd.notna(getattr(r, "Start_Lat", 0)) and (getattr(r, "Start_Lat", 0) or 0) != 0:
                         trip_trail_map(
-                            start=(r.Start_Lat, r.Start_Lng),
+                            start=(s_lat, s_lng),
                             end=None,
+                            waypoints_df=wp_df,
+                            current=current,
                             height=280,
                             key_suffix=f"mgr_active_{r.row_id}",
                         )
 
-                    with st.expander("⚠️ Force End"):
-                        if st.button("⏹️ Force Complete", key=f"force_{r.row_id}",
-                                     use_container_width=True):
-                            update_cells("Trips", int(r.row_id), {
-                                "Status": "Completed",
-                                "End_Time": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                "Approval_Note": "Force-closed by manager",
-                            })
-                            flash(f"Force-closed {r.Plate}")
+                        if current:
+                            road_km, src = exact_road_distance((s_lat, s_lng), current)
+                            st.info(f"📏 Exact road distance so far: **{road_km:.1f} km** ({src})")
 
-    # HISTORY
+                        with st.expander("⚠️ Force End"):
+                            if st.button("⏹️ Force Complete", key=f"force_{r.row_id}",
+                                         use_container_width=True):
+                                update_cells("Trips", int(r.row_id), {
+                                    "Status": "Completed",
+                                    "End_Time": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                    "Approval_Note": "Force-closed by manager",
+                                })
+                                flash(f"Force-closed {r.Plate}")
+
     with tab_history:
         if trips.empty:
             st.info("No deliveries yet.")
@@ -2033,645 +2149,26 @@ def page_deliveries(d):
                 for r in completed.sort_values("Date", ascending=False).head(30).itertuples():
                     task_type = getattr(r, "Task_Type", "") or "Delivery"
                     km = r.Distance if pd.notna(r.Distance) else 0
+                    route_km = getattr(r, "Route_KM", 0) or 0
+                    start_km = getattr(r, "Start_Km", 0) or 0
+                    end_km = getattr(r, "End_Km", 0) or 0
+                    odo_km = (end_km - start_km) if (end_km > start_km > 0) else 0
                     st.markdown(f"""
                     <div class="erp-alert good">
                         <div>
                             <b>✅ {r.Plate} · {r.From or '?'} → {r.To or '?'}</b><br>
                             <span>🗓️ {eth_fmt(r.Date)} · 📦 {r.Cargo or task_type}
-                            · 📏 {km:.0f} km · Driver: {r.Driver}</span>
+                            · 📏 Exact: {km:.1f} km · Driver: {r.Driver}</span>
                         </div>
                     </div>
                     """, unsafe_allow_html=True)
+                    c1, c2, c3 = st.columns(3)
+                    c1.metric("Exact Distance", f"{km:.1f} km")
+                    c2.metric("Road Distance", f"{route_km:.1f} km" if route_km else "–")
+                    c3.metric("Odometer KM", f"{odo_km:.1f} km" if odo_km else "–")
 
-                    # 🛣️ View route on Google Maps
-                    s_lat = getattr(r, "Start_Lat", 0) or 0
-                    s_lng = getattr(r, "Start_Lng", 0) or 0
-                    e_lat = getattr(r, "End_Lat", 0) or 0
-                    e_lng = getattr(r, "End_Lng", 0) or 0
-
-                    if s_lat != 0 and e_lat != 0:
-                        c1, c2 = st.columns(2)
-                        with c1:
-                            st.link_button("🛣️  View Full Route on Google Maps",
-                                           gmaps_directions_url(
-                                               origin=(s_lat, s_lng),
-                                               destination=(e_lat, e_lng)),
-                                           use_container_width=True)
-                        with c2:
-                            st.link_button("🗺️  View Start Point",
-                                           gmaps_view_url(s_lat, s_lng),
-                                           use_container_width=True)
-                        with st.expander(f"🗺️  In-app route ({km:.0f} km)"):
-                            route_map_simple(
-                                (s_lat, s_lng), (e_lat, e_lng),
-                                height=280,
-                                key_suffix=f"hist_{r.row_id}",
-                            )
-
-
-# ---------------------------------------------------------------------------
-# MANAGER: Fuel / Maintenance / Tyres / Parts / Expenses / Vehicles / Drivers / Reports
-# ---------------------------------------------------------------------------
-def page_fuel(d):
-    veh, drv, fuel = d["Vehicles"], d["Drivers"], d["Fuel_Log"]
-    plates = veh["Plate"].tolist()
-    if not plates:
-        st.info("Add a vehicle first.")
-        return
-    erp_section("⛽ Log Fuel Fill-Up")
-    with st.form("fuel_form", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            date = eth_date_input("Date", key="mgr_fuel_date")
-        plate = c2.selectbox("Vehicle", plates)
-        driver = c3.selectbox("Driver", [""] + drv["Driver_Name"].tolist())
-        c4, c5, c6 = st.columns(3)
-        liters = c4.number_input("Liters", min_value=0.0, step=1.0, format="%.2f")
-        price = c5.number_input("Price/L (ETB)", min_value=0.0, step=0.5, format="%.2f")
-        odo = c6.number_input("Odometer (km)", min_value=0.0, step=1.0, format="%.0f",
-                              value=float(d["odo"].get(plates[0], 0)))
-        c7, c8 = st.columns(2)
-        station = c7.text_input("Station")
-        full = c8.checkbox("Full tank", value=True)
-        notes = st.text_input("Notes")
-        if st.form_submit_button("💾 Save fuel record", type="primary"):
-            if liters <= 0 or price <= 0:
-                st.error("Enter liters and price.")
-            else:
-                vrow = veh[veh["Plate"] == plate]
-                write_row("Fuel_Log", [date, plate, driver, liters, price,
-                                       round(liters * price, 2), odo, station,
-                                       "Yes" if full else "No", notes])
-                if not vrow.empty and odo > vrow.iloc[0]["Odometer"]:
-                    update_cells("Vehicles", int(vrow.iloc[0]["row_id"]),
-                                 {"Odometer": odo})
-                flash(f"Saved: {plate} {liters:g} L = {etb(liters * price)}")
-
-    erp_section("🚨 Fuel Anomaly Detection")
-    c1, c2 = st.columns(2)
-    drop_pct = c1.slider("Flag when km/L drops more than (%)", 10, 60, 25, 5)
-    spike_pct = c2.slider("Flag when km/L spikes more than (%)", 20, 120, 50, 10)
-    anoms = detect_fuel_anomalies(fuel, veh, drop_pct=drop_pct, spike_pct=spike_pct)
-    if anoms.empty:
-        erp_alert_html([("good", "No suspicious fill-ups",
-                        "All fuel transactions within expected ranges.")])
-    else:
-        adf = anoms.copy()
-        adf["Date"] = adf["Date"].apply(lambda x: eth_fmt(x) if pd.notna(x) else "")
-        st.dataframe(adf, hide_index=True, use_container_width=True)
-
-    erp_section("Fuel History")
-    if fuel.empty:
-        st.info("No fuel records yet.")
-        return
-    eff = fuel_efficiency(fuel).sort_values("Date", ascending=False).copy()
-    eff["Date_EC"] = eff["Date"].apply(eth_fmt)
-    cols = ["Date_EC", "Plate", "Driver", "Liters", "Price_Per_L",
-            "Total", "Odometer", "Km", "KmPerL", "Station", "Full_Tank"]
-    st.dataframe(eff[cols], hide_index=True, use_container_width=True)
-
-
-def page_maintenance(d):
-    veh, mnt = d["Vehicles"], d["Maintenance"]
-    plates = veh["Plate"].tolist()
-    if not plates:
-        st.info("Add a vehicle first.")
-        return
-    erp_section("🔧 Add Maintenance / Repair")
-    with st.form("mnt_form", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            date = eth_date_input("Date", key="mgr_mnt_date")
-        plate = c2.selectbox("Vehicle", plates)
-        mtype = c3.selectbox("Type", MAINT_TYPES)
-        desc = st.text_input("Description")
-        c4, c5, c6 = st.columns(3)
-        cost = c4.number_input("Cost (ETB)", min_value=0.0, step=100.0, format="%.2f")
-        odo = c5.number_input("Odometer (km)", min_value=0.0, step=1.0, format="%.0f",
-                              value=float(d["odo"].get(plates[0], 0)))
-        vendor = c6.text_input("Garage")
-        c7, c8 = st.columns(2)
-        nxt_km = c7.number_input("Next at (km)", min_value=0.0, step=500.0, format="%.0f")
-        use_date = c8.checkbox("Set next service date")
-        nxt_date = (eth_date_input("Next service date",
-                                   default=dt.date.today() + dt.timedelta(days=180),
-                                   key="mgr_mnt_next") if use_date else "")
-        if st.form_submit_button("💾 Save maintenance", type="primary"):
-            write_row("Maintenance", [
-                date, plate, mtype, desc, cost, odo, vendor,
-                nxt_km or "", nxt_date if use_date else "",
-            ])
-            p = veh[veh["Plate"] == plate]
-            if not p.empty:
-                ch = {}
-                if odo > p.iloc[0]["Odometer"]:
-                    ch["Odometer"] = odo
-                if nxt_km:
-                    ch["Next_Service_Km"] = nxt_km
-                if use_date:
-                    ch["Next_Service_Date"] = nxt_date
-                update_cells("Vehicles", int(p.iloc[0]["row_id"]), ch)
-            flash(f"Saved: {mtype} for {plate}")
-    erp_section("Maintenance History")
-    if mnt.empty:
-        st.info("No maintenance records yet.")
-        return
-    h = mnt.sort_values("Date", ascending=False).copy()
-    h["Date_EC"] = h["Date"].apply(eth_fmt)
-    st.dataframe(h[["Date_EC", "Plate", "Type", "Description", "Cost", "Odometer", "Vendor"]],
-                 hide_index=True, use_container_width=True)
-
-
-def page_tyres(d):
-    veh, tyres = d["Vehicles"], d["Tyres"]
-    plates = veh["Plate"].tolist()
-    if not plates:
-        st.info("Add a vehicle first.")
-        return
-    erp_section("🛞 Add / Update Tyre")
-    with st.form("tyre_form", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
-        plate = c1.selectbox("Vehicle", plates)
-        pos = c2.selectbox("Position", TYRE_POSITIONS)
-        serial = c3.text_input("Serial number")
-        c4, c5, c6 = st.columns(3)
-        brand = c4.text_input("Brand / model")
-        size = c5.text_input("Size")
-        status = c6.selectbox("Status", TYRE_STATUSES)
-        c7, c8 = st.columns(2)
-        with c7:
-            inst_date = eth_date_input("Installed date", key="tyre_inst_date")
-        with c8:
-            inst_km = st.number_input("Installed at km", min_value=0.0, step=100.0,
-                                      format="%.0f",
-                                      value=float(d["odo"].get(plates[0], 0)))
-        c9, c10 = st.columns(2)
-        tread = c9.number_input("Tread depth (mm)", min_value=0.0, max_value=30.0,
-                                value=12.0, step=0.5)
-        cost = c10.number_input("Cost (ETB)", min_value=0.0, step=100.0)
-        notes = st.text_input("Notes")
-        if st.form_submit_button("💾 Save tyre", type="primary"):
-            write_row("Tyres", [plate, pos, serial, brand, size, inst_date,
-                                inst_km, tread, status, cost, notes])
-            flash(f"Saved tyre at {pos} for {plate}")
-    erp_section("Tyre Register")
-    if tyres.empty:
-        st.info("No tyres recorded yet.")
-        return
-    view = tyres.copy()
-    view["Current_Km"] = view["Plate"].map(lambda p: d["odo"].get(p, 0.0))
-    view["Km_Run"] = (view["Current_Km"] - view["Installed_Km"]).clip(lower=0)
-    st.dataframe(view[["Plate", "Position", "Serial_No", "Brand_Model", "Size",
-                       "Installed_Km", "Km_Run", "Tread_Depth_mm", "Status", "Cost"]],
-                 hide_index=True, use_container_width=True)
-
-
-def page_parts(d):
-    parts, usage, veh = d["Spare_Parts"], d["Parts_Usage"], d["Vehicles"]
-    plates = veh["Plate"].tolist()
-    tab_stock, tab_issue, tab_hist = st.tabs(["📦 Stock", "➖ Issue Part", "📋 Usage"])
-    with tab_stock:
-        with st.form("part_form", clear_on_submit=True):
-            c1, c2, c3 = st.columns(3)
-            code = c1.text_input("Part code *").strip().upper()
-            name = c2.text_input("Part name *").strip()
-            cat = c3.selectbox("Category", PART_CATEGORIES)
-            c4, c5, c6, c7 = st.columns(4)
-            unit = c4.text_input("Unit", value="pcs")
-            qty = c5.number_input("Qty", min_value=0.0, step=1.0)
-            min_qty = c6.number_input("Min reorder", min_value=0.0, step=1.0, value=2.0)
-            cost = c7.number_input("Unit cost (ETB)", min_value=0.0, step=10.0)
-            c8, c9 = st.columns(2)
-            loc = c8.text_input("Location")
-            sup = c9.text_input("Supplier")
-            if st.form_submit_button("💾 Save spare part", type="primary"):
-                if not code or not name:
-                    st.error("Code and name required.")
-                else:
-                    existing = (parts[parts["Part_Code"] == code]
-                                if not parts.empty else pd.DataFrame())
-                    if not existing.empty:
-                        row = existing.iloc[0]
-                        nq = float(row["Qty_On_Hand"]) + qty
-                        update_cells("Spare_Parts", int(row["row_id"]), {
-                            "Qty_On_Hand": nq,
-                            "Unit_Cost": cost or row["Unit_Cost"],
-                            "Min_Qty": min_qty,
-                            "Last_Updated": dt.date.today(),
-                        })
-                        flash(f"Restocked {name}: now {nq:g}")
-                    else:
-                        write_row("Spare_Parts", [
-                            code, name, cat, unit, qty, min_qty,
-                            cost, loc, sup, dt.date.today(),
-                        ])
-                        flash(f"Added {name}")
-        if not parts.empty:
-            sp = parts.copy()
-            sp["Stock_Value"] = sp["Qty_On_Hand"] * sp["Unit_Cost"]
-            sp["Alert"] = sp.apply(
-                lambda r: "OUT" if r["Qty_On_Hand"] <= 0
-                else ("LOW" if r["Qty_On_Hand"] <= r["Min_Qty"] else "OK"), axis=1)
-            erp_kpi_html([("Total Stock Value", etb(sp["Stock_Value"].sum()),
-                           f"{len(sp)} SKUs tracked", "")])
-            st.dataframe(sp[["Part_Code", "Part_Name", "Category", "Qty_On_Hand",
-                             "Min_Qty", "Unit", "Unit_Cost", "Stock_Value", "Alert"]],
-                         hide_index=True, use_container_width=True)
-    with tab_issue:
-        if parts.empty:
-            st.info("Add spare parts first.")
-        else:
-            opts = [f"{r.Part_Code} — {r.Part_Name} ({r.Qty_On_Hand:g} {r.Unit})"
-                    for r in parts.itertuples()]
-            with st.form("use_part", clear_on_submit=True):
-                sel = st.selectbox("Part", opts)
-                qty = st.number_input("Qty used", min_value=0.1, value=1.0, step=1.0)
-                plate = st.selectbox("Vehicle", [""] + plates)
-                used_by = st.text_input("Mechanic")
-                notes = st.text_input("Notes")
-                if st.form_submit_button("➖ Issue part", type="primary"):
-                    code = sel.split(" — ")[0]
-                    row = parts[parts["Part_Code"] == code].iloc[0]
-                    if qty > row["Qty_On_Hand"]:
-                        st.error("Not enough stock.")
-                    else:
-                        write_row("Parts_Usage", [
-                            dt.date.today(), code, row["Part_Name"],
-                            qty, plate, used_by, notes,
-                        ])
-                        update_cells("Spare_Parts", int(row["row_id"]), {
-                            "Qty_On_Hand": float(row["Qty_On_Hand"]) - qty,
-                            "Last_Updated": dt.date.today(),
-                        })
-                        flash(f"Issued {qty:g} {row['Part_Name']}")
-    with tab_hist:
-        if usage.empty:
-            st.info("No usage records yet.")
-        else:
-            st.dataframe(usage.sort_values("Date", ascending=False),
-                         hide_index=True, use_container_width=True)
-
-
-def page_expenses(d):
-    exp = d.get("Expenses", pd.DataFrame())
-    if exp.empty:
-        st.info("No expense claims yet.")
-        return
-    pending = exp[exp["Status"].str.lower() == "pending"]
-    erp_section(f"💰 Pending Claims ({len(pending)})")
-    if pending.empty:
-        erp_alert_html([("good", "No pending claims", "All clear.")])
-    else:
-        for r in pending.itertuples():
-            with st.container(border=True):
-                st.markdown(f"**{r.Description}** — {etb(r.Amount)} "
-                            f"<span style='color:{CASHMERE_HEX};'>PENDING</span>",
-                            unsafe_allow_html=True)
-                st.caption(f"Driver: {r.Driver} · {r.Category} · Date: {eth_fmt(r.Date)}")
-                c1, c2, c3 = st.columns([2, 2, 1])
-                approver = c1.text_input("Approved by", value="Manager",
-                                          key=f"ex_ab_{r.row_id}")
-                note = c2.text_input("Note", key=f"ex_an_{r.row_id}")
-                if c3.button("✅ Approve", key=f"ex_ok_{r.row_id}", type="primary",
-                             use_container_width=True):
-                    update_cells("Expenses", int(r.row_id), {
-                        "Status": "Approved", "Approved_By": approver, "Notes": note,
-                    })
-                    notify(r.Driver, "Expense Approved",
-                           f"Your claim {r.Description} ({etb(r.Amount)}) approved.",
-                           "success")
-                    flash(f"Approved {r.Description}")
-    erp_section("All Expenses")
-    h = exp.sort_values("Date", ascending=False).copy()
-    h["Date_EC"] = h["Date"].apply(eth_fmt)
-    st.dataframe(h[["Date_EC", "Plate", "Driver", "Category", "Description",
-                    "Amount", "Receipt_No", "Status", "Approved_By"]],
-                 hide_index=True, use_container_width=True)
-
-
-def page_vehicles(d):
-    veh = d["Vehicles"]
-    erp_section("🚛 Add Vehicle")
-    with st.form("veh_form", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
-        plate = c1.text_input("Plate number *").strip().upper()
-        vtype = c2.selectbox("Type", VEHICLE_TYPES)
-        model = c3.text_input("Make / model")
-        c4, c5, c6 = st.columns(3)
-        year = c4.number_input("Year", min_value=1980, max_value=2100, value=2020, step=1)
-        odo = c5.number_input("Odometer (km)", min_value=0.0, step=1.0, format="%.0f")
-        status = c6.selectbox("Status", ["Active", "In workshop", "Inactive"])
-        c7, c8 = st.columns(2)
-        tank = c7.number_input("Tank capacity (L)", min_value=0.0, step=10.0, value=200.0)
-        exp_kmpl = c8.number_input("Expected km/L", min_value=0.0, step=0.5, value=3.5)
-        c9, c10 = st.columns(2)
-        with c9:
-            ins = eth_date_input("Insurance expiry",
-                                  default=dt.date.today() + dt.timedelta(days=365),
-                                  key="veh_ins")
-        with c10:
-            insp = eth_date_input("Inspection expiry",
-                                   default=dt.date.today() + dt.timedelta(days=365),
-                                   key="veh_insp")
-        nxt = st.number_input("Next service at (km)", min_value=0.0, step=500.0, format="%.0f")
-        if st.form_submit_button("💾 Save vehicle", type="primary"):
-            if not plate:
-                st.error("Plate number required.")
-            elif plate in veh["Plate"].tolist():
-                st.error("This plate already exists.")
-            else:
-                write_row("Vehicles", [
-                    plate, vtype, model, int(year), status, odo,
-                    tank, exp_kmpl, ins, insp, nxt or "", "", "",
-                ])
-                flash(f"Vehicle {plate} added")
-    erp_section("Fleet List")
-    if veh.empty:
-        st.info("No vehicles yet.")
-        return
-    v = veh.copy()
-    v["Current_Odo"] = v["Plate"].map(lambda p: d["odo"].get(p, 0.0))
-    v["Ins_EC"] = v["Insurance_Expiry"].apply(eth_fmt)
-    v["Insp_EC"] = v["Inspection_Expiry"].apply(eth_fmt)
-    st.dataframe(v[["Plate", "Type", "Make_Model", "Year", "Status",
-                    "Current_Odo", "Tank_Capacity_L", "Expected_KmPerL",
-                    "Ins_EC", "Insp_EC", "Next_Service_Km"]],
-                 hide_index=True, use_container_width=True)
-
-
-def page_drivers(d):
-    drv = d["Drivers"]
-    plates = [""] + d["Vehicles"]["Plate"].tolist()
-    erp_section("🧑‍✈️ Add Driver")
-    with st.form("drv_form", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
-        name = c1.text_input("Full name *").strip()
-        phone = c2.text_input("Phone")
-        lic = c3.text_input("Licence number")
-        c4, c5, c6 = st.columns(3)
-        with c4:
-            exp = eth_date_input("Licence expiry",
-                                  default=dt.date.today() + dt.timedelta(days=365),
-                                  key="drv_exp")
-        status = c5.selectbox("Status", ["Active", "Inactive"])
-        plate = c6.selectbox("Assigned vehicle", plates)
-        c7, c8, c9 = st.columns(3)
-        username = c7.text_input("Username *", placeholder="for login")
-        pin = c8.text_input("PIN *", type="password", placeholder="4-6 digits")
-        role = c9.selectbox("Role", ["Driver", "Manager"])
-        if st.form_submit_button("💾 Save driver", type="primary"):
-            if not name or not username or not pin:
-                st.error("Name, username, PIN required.")
-            elif not drv.empty and drv["Username"].str.lower().eq(username.lower()).any():
-                st.error("Username already exists.")
-            else:
-                write_row("Drivers", [name, phone, lic, exp, status, plate,
-                                       username, pin, role])
-                flash(f"Added {role}: {name}")
-    erp_section("All Users")
-    if drv.empty:
-        st.info("No drivers yet.")
-        return
-    dd = drv.copy()
-    dd["Licence_EC"] = dd["License_Expiry"].apply(eth_fmt)
-    dd["PIN"] = "••••"
-    st.dataframe(dd[["Driver_Name", "Username", "Role", "Phone", "Licence_EC",
-                     "Status", "Assigned_Plate"]],
-                 hide_index=True, use_container_width=True)
-
-
-def page_reports(d, start, end, period_label):
-    fuel, mnt, trips = d["Fuel_Log"], d["Maintenance"], d["Trips"]
-    f = in_period(fuel, "Date", start, end)
-    m = in_period(mnt, "Date", start, end)
-    t = in_period(trips, "Date", start, end)
-    plates = d["Vehicles"]["Plate"].tolist()
-    if not plates:
-        st.info("No data yet.")
-        return
-
-    eff = fuel_efficiency(f)
-    rows = []
-    for p in plates:
-        fc = f.loc[f["Plate"] == p, "Total"].sum()
-        mc = m.loc[m["Plate"] == p, "Cost"].sum()
-        tp = (t[(t["Plate"] == p) & (t["Status"].str.lower() == "completed")]
-              if not t.empty else t)
-        km = tp["Distance"].sum()
-        rows.append({
-            "Plate": p, "Deliveries": len(tp), "Km": km,
-            "Fuel ETB": fc, "Maintenance ETB": mc,
-            "Avg km/L": (eff.loc[eff["Plate"] == p, "KmPerL"].mean()
-                         if not eff.empty else float("nan")),
-        })
-    rep = pd.DataFrame(rows)
-    erp_section("Vehicle Activity")
-    st.dataframe(rep, hide_index=True, use_container_width=True)
-
-    drv = d["Drivers"]
-    driver_df = pd.DataFrame()
-    if not drv.empty and not trips.empty:
-        drows = []
-        for r in drv.itertuples():
-            my_t = (t[t["Driver"].str.lower() == r.Driver_Name.lower()]
-                    if not t.empty else t)
-            ok_t = (my_t[my_t["Status"].str.lower() == "completed"]
-                    if not my_t.empty else my_t)
-            anoms = detect_fuel_anomalies(f, d["Vehicles"])
-            my_an = (anoms[anoms["Driver"].str.lower() == r.Driver_Name.lower()]
-                     if not anoms.empty else pd.DataFrame())
-            drows.append({
-                "Driver": r.Driver_Name, "Deliveries": len(ok_t),
-                "Km": ok_t["Distance"].sum(), "Anomalies": len(my_an),
-            })
-        driver_df = pd.DataFrame(drows)
-        erp_section("Driver Activity")
-        st.dataframe(driver_df, hide_index=True, use_container_width=True)
-
-    completed = (t[t["Status"].str.lower() == "completed"] if not t.empty else t)
-    trip_df = pd.DataFrame()
-    if not completed.empty and "Start_Lat" in completed.columns:
-        routed = completed[(pd.to_numeric(completed["Start_Lat"], errors="coerce").fillna(0) != 0) |
-                           (pd.to_numeric(completed["End_Lat"], errors="coerce").fillna(0) != 0)]
-        if not routed.empty:
-            trip_df = routed[["Date", "Plate", "Driver", "From", "To"]].copy()
-            trip_df["Task"] = routed.get("Task_Type", "Delivery").values \
-                if "Task_Type" in routed.columns else "Delivery"
-            trip_df["Route KM"] = routed["Route_KM"].values
-            trip_df["Distance"] = routed["Distance"].values
-            erp_section(f"Completed Deliveries ({len(trip_df)})")
-            st.dataframe(trip_df, hide_index=True, use_container_width=True)
-
-    anoms = detect_fuel_anomalies(f, d["Vehicles"])
-    sp = d["Spare_Parts"]
-    low_sp = (sp[sp["Qty_On_Hand"] <= sp["Min_Qty"]] if not sp.empty else pd.DataFrame())
-
-    erp_section("Export")
-    c1, c2 = st.columns(2)
-    c1.download_button("⬇️ Download CSV", rep.to_csv(index=False).encode("utf-8"),
-                       "fleet_report.csv", "text/csv", use_container_width=True)
-    if HAS_PDF:
-        kpis = [
-            ("Vehicles", len(plates)),
-            ("Deliveries", len(completed) if not completed.empty else 0),
-            ("Total Km", f"{rep['Km'].sum():,.0f}"),
-            ("Fuel", etb(rep["Fuel ETB"].sum())),
-            ("Maint.", etb(rep["Maintenance ETB"].sum())),
-            ("Flags", len(anoms)),
-        ]
-        pdf = build_pdf("Fleet Operations Report", period_label, kpis,
-                        rep, anoms, low_sp, driver_df, trip_df)
-        c2.download_button("📄 Download PDF", pdf,
-                           f"fleet_report_{dt.date.today():%Y%m%d}.pdf",
-                           "application/pdf", type="primary", use_container_width=True)
-    else:
-        c2.warning("Add `reportlab` to requirements to enable PDF.")
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
-def main():
-    try:
-        data = load_all()
-    except KeyError as e:
-        st.error(f"Missing secret: {e}")
-        st.stop()
-    except Exception as e:
-        st.error("Could not read data. Wait a minute and try again.")
-        st.caption(f"{type(e).__name__}: {str(e)[:200]}")
-        st.stop()
-
-    if "_flash" in st.session_state:
-        st.success(st.session_state.pop("_flash"))
-
-    if not gate(data):
-        return
-
-    user = st.session_state["_user"]
-    today = dt.date.today()
-    mode_lbl = "Google Sheets" if USE_GSHEETS else "SQLite"
-    map_lbl = "· Maps ✅" if HAS_FOLIUM else "· Maps ⚠️"
-    gmaps_lbl = "· Google Directions ✅" if HAS_GMAPS_KEY else "· Google Links ✅"
-
-    st.markdown(f"""
-    <div class="brand-header">
-        <div class="brand-left">
-            <div style="font-size:32px;">🚚</div>
-            <div>
-                <div class="brand-title">FLEET <span class="accent">COMMAND</span></div>
-                <div class="brand-sub">Furniture Delivery • Ethiopia</div>
-            </div>
-        </div>
-        <div class="brand-date-pill">
-            📅 {eth_today_str()}<br>
-            <span style="font-size:10px;color:{STONE_HEX};">
-                GC: {today:%b %d, %Y} • {mode_lbl} {map_lbl}
-            </span>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    with st.sidebar:
-        st.markdown(f'<div class="user-badge">👤 {user["name"]}'
-                    f'<br><span style="font-size:10.5px;color:{STONE_HEX};">'
-                    f'{user["role"].upper()} ACCESS</span></div>',
-                    unsafe_allow_html=True)
-        if st.button("🔄 Sync", use_container_width=True):
-            load_all.clear()
-            st.rerun()
-        if st.button("🚪 Sign out", use_container_width=True):
-            st.session_state.pop("_user", None)
-            st.rerun()
-
-        st.divider()
-        st.markdown("### 📅 Ethiopian Filter")
-        opt = st.radio("Period (EC)",
-                       ["This month", "Last 30 days", "This year", "All time"],
-                       key="period")
-        today_ts = pd.Timestamp(today)
-        ey_today, em_today, _ = greg_to_eth(today)
-        PERIODS = {
-            "This month": (
-                today_ts.replace(day=1), today_ts,
-                f"{ETH_MONTHS[em_today-1] if ey_today else 'Month'} {ey_today} EC"
-            ),
-            "Last 30 days": (today_ts - pd.Timedelta(days=30), today_ts, "Last 30 days"),
-            "This year": (today_ts.replace(month=1, day=1), today_ts, "This calendar year"),
-            "All time": (pd.Timestamp("2000-01-01"), pd.Timestamp("2100-01-01"), "All time"),
-        }
-        start, end, period_label = PERIODS[opt]
-        st.info(f"**Active:** {period_label}")
-
-        with st.expander("🔄 EC ↔ GC Converter"):
-            conv_g = st.date_input("Pick Gregorian", value=today)
-            ey, em, ed = greg_to_eth(conv_g)
-            if ey > 0:
-                st.success(f"**EC:** {ed} {ETH_MONTHS[em - 1]} {ey}")
-            else:
-                st.warning("Install kenat for Ethiopian calendar")
-
-        # Show Google Maps status
-        st.divider()
-        if HAS_GMAPS_KEY:
-            st.success("✅ Google Directions API active")
-        else:
-            st.caption("🗺️ Google Maps links work (no key)\n"
-                       "Add `GOOGLE_MAPS_API_KEY` to enable "
-                       "real road distance")
-
-    if user["role"].lower() == "driver":
-        driver_portal(data, user)
-        return
-
-    PAGES = [
-        ("dash",  "📊 Dashboard"),
-        ("deliv", "🚚 Deliveries"),
-        ("fuel",  "⛽ Fuel"),
-        ("maint", "🔧 Maintenance"),
-        ("tyres", "🛞 Tyres"),
-        ("parts", "📦 Parts"),
-        ("exp",   "💰 Expenses"),
-        ("veh",   "🚛 Fleet"),
-        ("drv",   "🧑‍✈️ Drivers"),
-        ("rep",   "📈 Reports"),
-    ]
-    labels_map = dict(PAGES)
-    keys = [k for k, _ in PAGES]
-    if st.session_state.get("nav_main") not in keys:
-        st.session_state["nav_main"] = keys[0]
-
-    active = st.radio(
-        "Section", keys,
-        format_func=lambda k: labels_map[k],
-        horizontal=True, key="nav_main",
-        label_visibility="collapsed",
-    )
-
-    try:
-        if active == "dash":
-            page_dashboard(data, start, end)
-        elif active == "deliv":
-            page_deliveries(data)
-        elif active == "fuel":
-            page_fuel(data)
-        elif active == "maint":
-            page_maintenance(data)
-        elif active == "tyres":
-            page_tyres(data)
-        elif active == "parts":
-            page_parts(data)
-        elif active == "exp":
-            page_expenses(data)
-        elif active == "veh":
-            page_vehicles(data)
-        elif active == "drv":
-            page_drivers(data)
-        else:
-            page_reports(data, start, end, period_label)
-    except Exception as e:
-        st.error(f"Something went wrong: {type(e).__name__}")
-        st.caption(str(e)[:300])
-
-
-main()
+                    s_lat = getattr(r, "Start_Lat", 0.0) or 0.0
+                    s_lng = getattr(r, "Start_Lng", 0.0) or 0.0
+                    e_lat = getattr(r, "End_Lat", 0.0) or 0.0
+                    e_lng = getattr(r, "End_Lng", 0.0) or 0.0
+                    if is_valid_coord(s_lat, s_lng) and is_valid_coord(e_lat
