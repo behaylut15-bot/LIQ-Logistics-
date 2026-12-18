@@ -1,13 +1,13 @@
 """
-FLEET COMMAND v5.2 - Eleganza HOMES Aesthetic + Map Tracker
+FLEET COMMAND v5.3 - Eleganza Aesthetic + Waypoint Tracking
 ============================================================
-NEW: Map-based trip tracking
-  * Driver pins START location (tap map) → Start_Lat/Lng + Start_Time
-  * Driver pins END location → End_Lat/Lng + End_Time
-  * Haversine auto-computes Route_KM (straight-line)
-  * Distance = odometer diff (if entered) else Route_KM
-  * Manager sees routes on interactive map
-  * Falls back to manual lat/lng if streamlit-folium not installed
+NEW: Location tracking (quota-safe)
+  * Driver taps "Update Location" → saves waypoint to Sheets
+  * Optional: browser GPS via streamlit-geolocation
+  * Manager sees live trail on map
+  * Dedup: skip saves within 60s + 200m
+  * Max 500 waypoints per trip
+  * No auto-polling (respects 60 reads/min quota)
 """
 import base64
 import datetime as dt
@@ -90,7 +90,7 @@ RED_HEX = "#EF4444"
 BLUE_HEX = "#38BDF8"
 
 # ---------------------------------------------------------------------------
-# CSS — Eleganza design system
+# CSS
 # ---------------------------------------------------------------------------
 st.markdown(f"""
 <style>
@@ -117,14 +117,12 @@ hr {{ border-color: {BORDER_DARK} !important; margin: 1.2rem 0 !important; }}
     border-left: 4px solid {CASHMERE_HEX};
     margin-bottom: 20px;
     box-shadow: 0 12px 32px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.06);
-    backdrop-filter: blur(10px);
 }}
 .brand-left {{ display: flex; align-items: center; gap: 16px; }}
 .brand-title {{
     font-family: 'Cormorant Garamond', Georgia, serif !important;
     font-size: 25px !important; font-weight: 700 !important;
-    color: {IVORY_HEX} !important; letter-spacing: 3.2px;
-    margin: 0 !important; line-height: 1.05;
+    color: {IVORY_HEX} !important; letter-spacing: 3.2px; margin: 0 !important;
 }}
 .brand-title .accent {{ color: {CASHMERE_HEX}; font-size: 12px; letter-spacing: 3px; font-weight: 600; }}
 .brand-sub {{
@@ -164,7 +162,7 @@ div[data-testid="stMetricValue"] {{
     padding-bottom: 6px; border-bottom: 1px solid rgba(212,175,55,0.28);
     margin-bottom: 0.8rem;
 }}
-.stApp h4 {{ font-weight: 600 !important; letter-spacing: 0.2px; color: {IVORY_HEX}; }}
+.stApp h4 {{ font-weight: 600 !important; color: {IVORY_HEX}; }}
 section[data-testid="stSidebar"] h3 {{
     font-family: 'Plus Jakarta Sans', sans-serif !important;
     font-size: 10.5px !important; letter-spacing: 1.6px;
@@ -192,8 +190,7 @@ div[data-baseweb="tab-list"] {{
 div[role="radiogroup"] {{ gap: 6px !important; flex-wrap: wrap !important; }}
 div[role="radiogroup"] label {{
     background: {CARD_BLACK} !important; border: 1px solid {BORDER_DARK} !important;
-    border-radius: 9px !important; padding: 7px 13px !important;
-    margin: 0 !important;
+    border-radius: 9px !important; padding: 7px 13px !important; margin: 0 !important;
 }}
 div[role="radiogroup"] label:has(input:checked) {{
     background: linear-gradient(135deg, rgba(212,175,55,0.18) 0%, rgba(212,175,55,0.06) 100%) !important;
@@ -308,7 +305,7 @@ button[kind="primary"] {{
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
-# Schema  ← NEW columns for map tracker
+# SCHEMA — includes Trip_Waypoints
 # ---------------------------------------------------------------------------
 SCHEMA = {
     "Vehicles": ["Plate", "Type", "Make_Model", "Year", "Status", "Odometer",
@@ -320,7 +317,6 @@ SCHEMA = {
                  "Odometer", "Station", "Full_Tank", "Notes"],
     "Maintenance": ["Date", "Plate", "Type", "Description", "Cost", "Odometer",
                     "Vendor", "Next_Service_Km", "Next_Service_Date"],
-    # ▼▼▼ Trips: 7 new columns for map tracker ▼▼▼
     "Trips": ["Date", "Plate", "Driver", "From", "To", "Start_Km", "End_Km",
               "Distance", "Cargo", "Revenue", "Status", "Requested_By",
               "Approval_Status", "Approved_By", "Approval_Note",
@@ -335,6 +331,8 @@ SCHEMA = {
     "Expenses": ["Date", "Plate", "Driver", "Category", "Description", "Amount",
                  "Receipt_No", "Status", "Approved_By", "Notes"],
     "Notifications": ["Date", "To_User", "Title", "Message", "Type", "Read_Status"],
+    "Trip_Waypoints": ["Trip_ID", "Timestamp", "Lat", "Lng",
+                        "Accuracy_m", "Speed_kmh", "Notes"],
 }
 
 NUM_COLS = {
@@ -349,6 +347,7 @@ NUM_COLS = {
     "Parts_Usage": ["Qty"],
     "Expenses": ["Amount"],
     "Notifications": [],
+    "Trip_Waypoints": ["Trip_ID", "Lat", "Lng", "Accuracy_m", "Speed_kmh"],
 }
 
 DATE_COLS = {
@@ -362,6 +361,7 @@ DATE_COLS = {
     "Parts_Usage": ["Date"],
     "Expenses": ["Date"],
     "Notifications": ["Date"],
+    "Trip_Waypoints": ["Timestamp"],
 }
 
 VEHICLE_TYPES = ["Truck", "Trailer", "Pickup", "Van", "Bus", "Car", "Motorbike", "Other"]
@@ -380,7 +380,12 @@ PART_CATEGORIES = ["Filters", "Brakes", "Engine", "Electrical", "Suspension",
 EXPENSE_CATEGORIES = ["Fuel", "Toll", "Parking", "Per Diem", "Hotel", "Repair", "Other"]
 
 LOCAL_DB = os.environ.get("FLEET_DB_PATH", "fleet_data.db")
-DEFAULT_MAP_CENTER = (9.03, 38.74)  # Addis Ababa, Ethiopia
+DEFAULT_MAP_CENTER = (9.03, 38.74)
+
+# Waypoint quota-safety
+MAX_WAYPOINTS_PER_TRIP = 500
+MIN_WAYPOINT_SECONDS = 60
+MIN_WAYPOINT_METERS = 200
 
 # ---------------------------------------------------------------------------
 # Ethiopian calendar
@@ -485,10 +490,9 @@ def eth_date_input(label, default=None, key=""):
 
 
 # ---------------------------------------------------------------------------
-# MAP TRACKER — haversine + interactive map picker
+# MAP — haversine + picker + trail
 # ---------------------------------------------------------------------------
 def haversine_km(lat1, lng1, lat2, lng2):
-    """Great-circle distance in km between two coordinates."""
     try:
         lat1, lng1, lat2, lng2 = (float(lat1), float(lng1),
                                    float(lat2), float(lng2))
@@ -506,17 +510,11 @@ def haversine_km(lat1, lng1, lat2, lng2):
 
 
 def location_picker(prefix, center=None, initial=None, height=380):
-    """
-    Interactive map picker. Returns (lat, lng) once user has pinned, else None.
-    Pin persists in session_state under key `_pin_{prefix}`.
-    Falls back to manual lat/lng inputs if streamlit-folium isn't installed.
-    """
     if center is None:
         center = DEFAULT_MAP_CENTER
 
     if not HAS_FOLIUM:
-        # Manual fallback
-        st.warning("Map unavailable — install `streamlit-folium` for the map. "
+        st.warning("Map unavailable — install `streamlit-folium`. "
                    "Enter coordinates manually:")
         c1, c2 = st.columns(2)
         lat = c1.number_input("Latitude", value=float(initial[0]) if initial else center[0],
@@ -540,15 +538,13 @@ def location_picker(prefix, center=None, initial=None, height=380):
 
     try:
         result = st_folium(m, use_container_width=True, height=height, key=prefix)
-    except Exception as e:
-        st.warning(f"Map error: {e}")
+    except Exception:
         result = None
 
     if result and result.get("last_clicked"):
         lat = result["last_clicked"]["lat"]
         lng = result["last_clicked"]["lng"]
         st.session_state[state_key] = (lat, lng)
-        existing = (lat, lng)
 
     pin = st.session_state.get(state_key)
 
@@ -563,34 +559,163 @@ def location_picker(prefix, center=None, initial=None, height=380):
     return None
 
 
-def route_map(start, end, route_km=None, height=380, key_suffix=""):
-    """Render a map showing start/end markers + connecting line."""
+def trip_trail_map(start, end, waypoints_df, current=None,
+                   height=400, key_suffix=""):
+    """Show full trail: start → waypoints → end/current."""
     if not HAS_FOLIUM:
         return
-    if start is None or end is None:
+    pts = []
+    if start is not None:
+        pts.append(start)
+    if not waypoints_df.empty:
+        for r in waypoints_df.itertuples():
+            try:
+                pts.append((float(r.Lat), float(r.Lng)))
+            except Exception:
+                continue
+    if end is not None:
+        pts.append(end)
+    elif current is not None:
+        pts.append(current)
+    if not pts:
         return
 
-    center = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]
-    zoom = 8
-    if abs(start[0] - end[0]) < 0.1 and abs(start[1] - end[1]) < 0.1:
-        zoom = 13
+    center = [sum(p[0] for p in pts) / len(pts),
+              sum(p[1] for p in pts) / len(pts)]
+    zoom = 7
+    if len(pts) > 1:
+        span = max(max(p[0] for p in pts) - min(p[0] for p in pts),
+                   max(p[1] for p in pts) - min(p[1] for p in pts))
+        if span < 0.05:
+            zoom = 14
+        elif span < 0.2:
+            zoom = 12
+        elif span < 0.5:
+            zoom = 11
+        elif span < 1.0:
+            zoom = 10
 
     m = folium.Map(location=center, zoom_start=zoom, height=height)
-    folium.Marker(start, popup="🟢 Start",
-                  icon=folium.Icon(color="green", icon="play")).add_to(m)
-    folium.Marker(end, popup="🔴 End",
-                  icon=folium.Icon(color="red", icon="stop")).add_to(m)
-    folium.PolyLine([start, end], color=CASHMERE_HEX,
-                    weight=3, opacity=0.85, dash_array="6,6").add_to(m)
+
+    if start is not None:
+        folium.Marker(start, popup="🟢 Start",
+                      icon=folium.Icon(color="green", icon="play")).add_to(m)
+    if end is not None:
+        folium.Marker(end, popup="🔴 End",
+                      icon=folium.Icon(color="red", icon="stop")).add_to(m)
+    elif current is not None:
+        folium.Marker(current, popup="🔵 Current",
+                      icon=folium.Icon(color="blue", icon="truck")).add_to(m)
+
+    if not waypoints_df.empty:
+        for r in waypoints_df.itertuples():
+            try:
+                folium.CircleMarker(
+                    [float(r.Lat), float(r.Lng)],
+                    radius=4, color=CASHMERE_HEX, fill=True,
+                    fill_opacity=0.7,
+                    popup=f"⏱ {r.Timestamp}",
+                ).add_to(m)
+            except Exception:
+                continue
+
+    if len(pts) > 1:
+        folium.PolyLine(pts, color=CASHMERE_HEX, weight=3,
+                        opacity=0.85, dash_array="6,6").add_to(m)
 
     try:
         st_folium(m, use_container_width=True, height=height,
-                  key=f"route_{key_suffix}")
+                  key=f"trail_{key_suffix}")
     except Exception:
         pass
 
-    if route_km is not None and route_km > 0:
-        st.caption(f"📏 Straight-line distance: **{route_km:.1f} km**")
+
+# ---------------------------------------------------------------------------
+# WAYPOINT TRACKING
+# ---------------------------------------------------------------------------
+def get_waypoints_for_trip(d, trip_id):
+    wp = d.get("Trip_Waypoints", pd.DataFrame())
+    if wp.empty or "Trip_ID" not in wp.columns:
+        return pd.DataFrame()
+    try:
+        tid = int(float(trip_id))
+    except (TypeError, ValueError):
+        return pd.DataFrame()
+    wp = wp.copy()
+    wp["_tid"] = pd.to_numeric(wp["Trip_ID"], errors="coerce")
+    mine = wp[wp["_tid"] == tid].copy()
+    if mine.empty:
+        return mine
+    if "Timestamp" in mine.columns:
+        mine = mine.sort_values("Timestamp").reset_index(drop=True)
+    return mine
+
+
+def should_save_waypoint(waypoints_df, new_lat, new_lng, new_time):
+    if waypoints_df.empty:
+        return True, ""
+    if len(waypoints_df) >= MAX_WAYPOINTS_PER_TRIP:
+        return False, f"Max {MAX_WAYPOINTS_PER_TRIP} waypoints reached"
+    try:
+        last = waypoints_df.iloc[-1]
+        last_lat = float(last["Lat"])
+        last_lng = float(last["Lng"])
+        last_ts = pd.to_datetime(last["Timestamp"])
+        new_ts = pd.to_datetime(new_time)
+        if pd.isna(last_ts) or pd.isna(new_ts):
+            return True, ""
+        delta_sec = (new_ts - last_ts).total_seconds()
+        if delta_sec < 0:
+            return True, ""
+        if delta_sec < MIN_WAYPOINT_SECONDS:
+            dist_m = haversine_km(last_lat, last_lng, new_lat, new_lng) * 1000
+            if dist_m < MIN_WAYPOINT_METERS:
+                return False, f"Too close ({dist_m:.0f}m, {delta_sec:.0f}s ago)"
+    except Exception:
+        return True, ""
+    return True, ""
+
+
+def save_waypoint(d, trip_id, lat, lng, accuracy_m=None, speed_kmh=None, notes=""):
+    now_str = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    existing = get_waypoints_for_trip(d, trip_id)
+    ok, reason = should_save_waypoint(existing, lat, lng, now_str)
+    if not ok:
+        return False, reason
+    try:
+        write_row("Trip_Waypoints", [
+            str(int(float(trip_id))),
+            now_str,
+            round(float(lat), 6),
+            round(float(lng), 6),
+            round(float(accuracy_m), 1) if accuracy_m else "",
+            round(float(speed_kmh), 1) if speed_kmh else "",
+            str(notes)[:100],
+        ])
+        return True, "Location saved"
+    except Exception as e:
+        return False, f"Save failed: {e}"
+
+
+def route_distance_km(waypoints_df, start=None, end=None):
+    pts = []
+    if start is not None:
+        pts.append(start)
+    if not waypoints_df.empty:
+        for r in waypoints_df.itertuples():
+            try:
+                pts.append((float(r.Lat), float(r.Lng)))
+            except Exception:
+                continue
+    if end is not None:
+        pts.append(end)
+    if len(pts) < 2:
+        return 0.0
+    total = 0.0
+    for i in range(1, len(pts)):
+        total += haversine_km(pts[i - 1][0], pts[i - 1][1],
+                              pts[i][0], pts[i][1])
+    return total
 
 
 # ---------------------------------------------------------------------------
@@ -765,6 +890,72 @@ def _ws_registry():
     return {"ws": {}, "ready": False}
 
 
+def _ensure_tabs():
+    reg = _ws_registry()
+    if reg["ready"] and all(t in reg["ws"] for t in SCHEMA):
+        return
+    sh = _spreadsheet()
+    reg["ws"] = {w.title: w for w in sh.worksheets()}
+    for title, headers in SCHEMA.items():
+        if title not in reg["ws"]:
+            ws = sh.add_worksheet(title=title, rows=1000, cols=max(len(headers), 12))
+            ws.append_row(headers, value_input_option="RAW")
+            reg["ws"][title] = ws
+        else:
+            ws = reg["ws"][title]
+            existing = ws.row_values(1)
+            missing = [h for h in headers if h not in existing]
+            if missing:
+                try:
+                    needed = len(existing) + len(missing)
+                    current = ws.col_count
+                    if current < needed:
+                        ws.add_cols(needed - current)
+                        try:
+                            ws = sh.worksheet(title)
+                            reg["ws"][title] = ws
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+                start_col = len(existing) + 1
+                rng = gspread.utils.rowcol_to_a1(1, start_col)
+                try:
+                    ws.update(rng, [missing], value_input_option="RAW")
+                except Exception as e:
+                    print(f"[fleet] Could not add headers to {title}: {e}")
+    reg["ready"] = True
+
+
+def _ws(title):
+    _ensure_tabs()
+    return _ws_registry()["ws"][title]
+
+
+def _q(t):
+    return "'" + t.replace("'", "''") + "'"
+
+
+def _sqlite_conn():
+    return sqlite3.connect(LOCAL_DB, check_same_thread=False)
+
+
+def _init_sqlite():
+    conn = _sqlite_conn()
+    cur = conn.cursor()
+    for table, cols in SCHEMA.items():
+        col_defs = ", ".join([f'"{c}" TEXT' for c in cols])
+        cur.execute(f'CREATE TABLE IF NOT EXISTS "{table}" '
+                    f'(_row INTEGER PRIMARY KEY AUTOINCREMENT, {col_defs})')
+        cur.execute(f'PRAGMA table_info("{table}")')
+        existing = {r[1] for r in cur.fetchall()}
+        for c in cols:
+            if c not in existing:
+                cur.execute(f'ALTER TABLE "{table}" ADD COLUMN "{c}" TEXT')
+    conn.commit()
+    conn.close()
+
+
 @st.cache_data(ttl=120, show_spinner="Syncing with Google Sheets…")
 def load_all():
     out = {}
@@ -785,7 +976,6 @@ def load_all():
                     print(f"[fleet] frame error for {t}: {e}")
                     out[t] = _frame([], t)
         except gspread.exceptions.APIError as e:
-            # Batched read failed — fall back to per-tab reads
             print(f"[fleet] batched read failed: {e}; trying per-tab")
             for t in titles:
                 try:
@@ -804,7 +994,6 @@ def load_all():
             out[t] = _frame_from_sqlite(df, t)
         conn.close()
 
-    # Ensure all tables exist in `out` even if a read failed
     for t in SCHEMA:
         if t not in out:
             out[t] = _frame([], t)
@@ -818,15 +1007,69 @@ def load_all():
     out["odo"] = odo
     return out
 
-# ---------------------------------------------------------------------------
-# Trip state helpers (map tracker aware)
-# ---------------------------------------------------------------------------
-def _has_col(df, col):
-    return (not df.empty) and (col in df.columns)
+
+def write_row(title, values):
+    row = [fmt_val(v) for v in values]
+    if USE_GSHEETS:
+        _ws(title).append_row(row, value_input_option="RAW")
+    else:
+        _init_sqlite()
+        conn = _sqlite_conn()
+        cols = ", ".join([f'"{c}"' for c in SCHEMA[title]])
+        ph = ", ".join(["?"] * len(SCHEMA[title]))
+        conn.execute(f'INSERT INTO "{title}" ({cols}) VALUES ({ph})', row)
+        conn.commit()
+        conn.close()
+    load_all.clear()
 
 
+def update_cells(title, row_id, changes):
+    if not changes:
+        return
+    if USE_GSHEETS:
+        headers = SCHEMA[title]
+        payload = [
+            {"range": gspread.utils.rowcol_to_a1(int(row_id), headers.index(col) + 1),
+             "values": [[fmt_val(val)]]}
+            for col, val in changes.items()
+        ]
+        _ws(title).batch_update(payload, value_input_option="RAW")
+    else:
+        _init_sqlite()
+        conn = _sqlite_conn()
+        sets = ", ".join([f'"{c}" = ?' for c in changes.keys()])
+        vals = [fmt_val(v) for v in changes.values()] + [int(row_id)]
+        conn.execute(f'UPDATE "{title}" SET {sets} WHERE _row = ?', vals)
+        conn.commit()
+        conn.close()
+    load_all.clear()
+
+
+def flash(msg):
+    st.session_state["_flash"] = msg
+    st.rerun()
+
+
+def in_period(df, col, start, end):
+    if df.empty or col not in df.columns:
+        return df
+    return df[(df[col] >= start) & (df[col] <= end)]
+
+
+def notify(to_user, title, message, ntype="info"):
+    try:
+        write_row("Notifications", [
+            dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            to_user, title, message, ntype, "Unread",
+        ])
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Trip state helpers
+# ---------------------------------------------------------------------------
 def get_ready_to_start(trips, driver_name):
-    """Approved trips not yet started (no Start_Lat)."""
     if trips.empty:
         return pd.DataFrame()
     mine = trips[trips["Driver"].str.lower() == driver_name.lower()]
@@ -836,12 +1079,11 @@ def get_ready_to_start(trips, driver_name):
     if approved.empty:
         return pd.DataFrame()
     if "Start_Lat" not in approved.columns:
-        return approved  # old schema, all approved trips are "ready"
+        return approved
     return approved[approved["Start_Lat"].isna()]
 
 
 def get_in_progress(trips, driver_name=None):
-    """Trips with Start_Lat but no End_Lat."""
     if trips.empty or "Start_Lat" not in trips.columns:
         return pd.DataFrame()
     d = trips if driver_name is None else \
@@ -852,7 +1094,6 @@ def get_in_progress(trips, driver_name=None):
 
 
 def get_completed_with_route(trips):
-    """Completed trips that have both start and end coordinates."""
     if trips.empty or "Start_Lat" not in trips.columns:
         return pd.DataFrame()
     return trips[
@@ -863,7 +1104,7 @@ def get_completed_with_route(trips):
 
 
 # ---------------------------------------------------------------------------
-# Analysis (unchanged)
+# Analysis
 # ---------------------------------------------------------------------------
 def fuel_efficiency(fuel):
     if fuel.empty:
@@ -1014,7 +1255,7 @@ def alerts(d, soon=30):
 
 
 # ---------------------------------------------------------------------------
-# PDF report — now includes route info
+# PDF
 # ---------------------------------------------------------------------------
 def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df,
               driver_df, trip_df=None):
@@ -1170,7 +1411,7 @@ def gate(d):
 
 
 # ---------------------------------------------------------------------------
-# DRIVER PORTAL — new Trips tab with map flow
+# DRIVER PORTAL
 # ---------------------------------------------------------------------------
 def driver_portal(d, user):
     veh, trips, notifs = d["Vehicles"], d["Trips"], d["Notifications"]
@@ -1218,13 +1459,13 @@ def driver_portal(d, user):
     tab_trips, tab_req, tab_fuel, tab_exp, tab_hist = st.tabs(
         ["🚛 Trips", "➕ Request", "⛽ Fuel", "💰 Expense", "📋 History"])
 
-    # ─── 🚛 TRIPS TAB — MAP TRACKER FLOW ───
+    # ─── TRIPS TAB ───
     with tab_trips:
 
-        # === 1. IN PROGRESS — driver needs to pin END location ===
+        # === IN PROGRESS — waypoint tracking ===
         if not in_progress.empty:
             erp_section("🔵 In Progress",
-                        "Tap the map at your END location, then confirm")
+                        "Update your location as you drive, then pin END when done")
             for r in in_progress.itertuples():
                 with st.container(border=True):
                     st.markdown(f"**{r.Plate}** · {r.From} → {r.To}")
@@ -1234,38 +1475,118 @@ def driver_portal(d, user):
 
                     start_coords = (r.Start_Lat, r.Start_Lng)
 
-                    # Map centered on start location, zoomed appropriately
-                    st.markdown("##### 📍 Pin your END location")
+                    my_wps = get_waypoints_for_trip(d, r.row_id)
+                    last_known = None
+                    if not my_wps.empty:
+                        try:
+                            last = my_wps.iloc[-1]
+                            last_known = (float(last["Lat"]), float(last["Lng"]))
+                        except Exception:
+                            pass
+
+                    # ─── LIVE LOCATION UPDATE ───
+                    st.markdown("##### 📍 Update Your Location")
+                    st.caption("Tap the button below to save your current "
+                               "position. Do this every few minutes so the "
+                               "manager can see your progress.")
+
+                    col_a, col_b = st.columns(2)
+
+                    gps_loc = None
+                    with col_a:
+                        try:
+                            from streamlit_geolocation import streamlit_geolocation
+                            gps_loc = streamlit_geolocation()
+                        except Exception:
+                            st.caption("_Browser GPS unavailable — "
+                                       "use map below_")
+
+                    if (gps_loc and gps_loc.get("latitude") is not None
+                            and gps_loc.get("longitude") is not None):
+                        lat = float(gps_loc["latitude"])
+                        lng = float(gps_loc["longitude"])
+                        acc = gps_loc.get("accuracy")
+                        if st.button("💾 Save GPS Location", type="primary",
+                                     use_container_width=True,
+                                     key=f"gps_save_{r.row_id}"):
+                            saved, msg = save_waypoint(
+                                d, r.row_id, lat, lng,
+                                accuracy_m=acc,
+                                notes="GPS",
+                            )
+                            if saved:
+                                flash(f"📍 Saved ({lat:.4f}, {lng:.4f})")
+                            else:
+                                st.info(f"ℹ️ {msg}")
+
+                    with col_b:
+                        if not my_wps.empty:
+                            st.metric("Waypoints saved", len(my_wps))
+                            last_ts = my_wps.iloc[-1]["Timestamp"]
+                            st.caption(f"Last: {last_ts}")
+                        else:
+                            st.metric("Waypoints saved", 0)
+                            st.caption("No updates yet")
+
+                    # ─── TRAIL MAP ───
+                    if not my_wps.empty or last_known:
+                        st.markdown("##### 🗺️ Your Route So Far")
+                        trip_trail_map(
+                            start=start_coords,
+                            end=None,
+                            waypoints_df=my_wps,
+                            current=last_known,
+                            height=320,
+                            key_suffix=f"drv_trail_{r.row_id}",
+                        )
+
+                    # ─── MANUAL PIN ───
+                    with st.expander("📍 Or pin manually on map"):
+                        current_pin = location_picker(
+                            f"wp_{r.row_id}",
+                            center=last_known or start_coords,
+                        )
+                        if current_pin:
+                            lat, lng = current_pin
+                            if st.button("💾 Save This Pin", type="primary",
+                                         use_container_width=True,
+                                         key=f"wp_save_{r.row_id}"):
+                                saved, msg = save_waypoint(
+                                    d, r.row_id, lat, lng, notes="Manual pin"
+                                )
+                                if saved:
+                                    st.session_state.pop(
+                                        f"_pin_wp_{r.row_id}", None)
+                                    flash(f"📍 Saved ({lat:.4f}, {lng:.4f})")
+                                else:
+                                    st.info(f"ℹ️ {msg}")
+
+                    st.divider()
+
+                    # ─── END TRIP ───
+                    st.markdown("##### 🏁 End Your Trip")
                     end_pin = location_picker(
                         f"end_{r.row_id}",
-                        center=start_coords,
-                        initial=None,
+                        center=last_known or start_coords,
                     )
 
                     if end_pin:
                         e_lat, e_lng = end_pin
-                        route_km = haversine_km(r.Start_Lat, r.Start_Lng,
-                                                 e_lat, e_lng)
+                        full_route_km = route_distance_km(
+                            my_wps, start=start_coords, end=(e_lat, e_lng))
+                        straight_km = haversine_km(
+                            r.Start_Lat, r.Start_Lng, e_lat, e_lng)
 
-                        st.markdown("##### 🗺️ Route preview")
-                        route_map(start_coords, (e_lat, e_lng),
-                                   route_km=route_km,
-                                   height=320,
-                                   key_suffix=f"drv_end_{r.row_id}")
+                        st.success(f"📏 **Total route: {full_route_km:.1f} km** "
+                                   f"(straight-line: {straight_km:.1f} km)")
 
-                        st.info(f"📏 **Auto-calculated distance: "
-                                f"{route_km:.1f} km** "
-                                f"(straight-line)")
-
-                        # Optional odometer
-                        odo_default = (float(r.Start_Km) + route_km
+                        odo_default = (float(r.Start_Km) + full_route_km
                                        if pd.notna(r.Start_Km) and r.Start_Km > 0
-                                       else float(d["odo"].get(r.Plate, 0) + route_km))
+                                       else float(d["odo"].get(r.Plate, 0) + full_route_km))
                         ek = st.number_input(
-                            "End odometer (optional — more accurate)",
+                            "End odometer (optional, more accurate)",
                             min_value=0.0, step=1.0, format="%.0f",
-                            value=odo_default,
-                            key=f"ek_{r.row_id}")
+                            value=odo_default, key=f"ek_{r.row_id}")
 
                         odo_km = 0.0
                         if ek > 0 and pd.notna(r.Start_Km) and r.Start_Km > 0:
@@ -1274,12 +1595,12 @@ def driver_portal(d, user):
                         if st.button("✅ Complete Trip", type="primary",
                                      use_container_width=True,
                                      key=f"done_{r.row_id}"):
-                            final_km = odo_km if odo_km > 0 else route_km
+                            final_km = odo_km if odo_km > 0 else full_route_km
                             update_cells("Trips", int(r.row_id), {
                                 "End_Lat": e_lat,
                                 "End_Lng": e_lng,
                                 "End_Time": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                "Route_KM": round(route_km, 1),
+                                "Route_KM": round(full_route_km, 1),
                                 "Distance": round(final_km, 1),
                                 "End_Km": ek if ek > 0 else "",
                                 "Status": "Completed",
@@ -1288,9 +1609,10 @@ def driver_portal(d, user):
                             if not vrow.empty and ek > vrow.iloc[0]["Odometer"]:
                                 update_cells("Vehicles", int(vrow.iloc[0]["row_id"]),
                                              {"Odometer": ek})
-                            flash(f"✅ Trip completed: {final_km:.0f} km")
+                            flash(f"✅ Trip completed: {final_km:.0f} km "
+                                  f"({len(my_wps)} waypoints)")
 
-        # === 2. READY TO START — driver pins START location ===
+        # === READY TO START ===
         if not ready_to_start.empty:
             erp_section("🟢 Ready to Start",
                         "Pick a trip, pin your START location, then start")
@@ -1299,8 +1621,7 @@ def driver_portal(d, user):
                 for r in ready_to_start.itertuples()
             }
             sel = st.selectbox("Select trip to start",
-                               list(trip_opts.keys()),
-                               key="pick_to_start")
+                               list(trip_opts.keys()), key="pick_to_start")
             row_id = trip_opts[sel]
             trip = ready_to_start[ready_to_start["row_id"] == row_id].iloc[0]
 
@@ -1320,8 +1641,7 @@ def driver_portal(d, user):
                     value=sk_default, key=f"sk_{row_id}")
 
                 if st.button("🚀 Start Trip", type="primary",
-                             use_container_width=True,
-                             key=f"start_{row_id}"):
+                             use_container_width=True, key=f"start_{row_id}"):
                     update_cells("Trips", int(row_id), {
                         "Start_Lat": s_lat,
                         "Start_Lng": s_lng,
@@ -1335,12 +1655,11 @@ def driver_portal(d, user):
                                      {"Odometer": sk})
                     flash(f"🚀 Trip started from ({s_lat:.4f}, {s_lng:.4f})")
 
-        # === 3. Nothing actionable ===
         if in_progress.empty and ready_to_start.empty:
             erp_alert_html([("good", "No active trips",
-                            "Request a new trip below, or wait for manager approval.")])
+                            "Request a new trip below, or wait for approval.")])
 
-    # --- Request Trip (unchanged flow, but picker stays same) ---
+    # --- Request ---
     with tab_req:
         if not plates:
             st.warning("Ask your manager to add vehicles first.")
@@ -1360,11 +1679,8 @@ def driver_portal(d, user):
                         sk = float(d["odo"].get(plate, 0))
                         write_row("Trips", [
                             date, plate, my_name, frm, to, sk, "", 0,
-                            cargo, 0, "Requested", my_name, "Pending",
-                            "", "",
-                            "", "", "", "",  # Start/End Lat/Lng
-                            "", "",          # Start/End Time
-                            "",              # Route_KM
+                            cargo, 0, "Requested", my_name, "Pending", "", "",
+                            "", "", "", "", "", "", "",
                         ])
                         flash(f"Request sent: {frm} → {to}")
 
@@ -1500,7 +1816,7 @@ def page_dashboard(d, start, end):
                  f"ETB {(fuel_cost + maint_cost) / km:,.2f}" if km > 0 else "–")
     k2[2].metric("Pending Trips", pending)
     k2[3].metric("In Progress", len(in_progress),
-                 f"{len(in_progress)} driving" if len(in_progress) else "none")
+                 "driving" if len(in_progress) else "none")
     k2[4].metric("Fuel Flags", len(anoms))
 
     erp_section("Fleet Health", "Vehicle scores out of 100")
@@ -1528,28 +1844,32 @@ def page_dashboard(d, start, end):
             items.append((tone, f"{r.Who} — {r.Item}", r.Detail))
         erp_alert_html(items)
 
-    # Show live trips on map
+    # Live in-progress trips with trails
     if not in_progress.empty and HAS_FOLIUM:
         erp_section("🗺️ Trips In Progress", "Live start locations")
         for r in in_progress.itertuples():
+            wp_df = get_waypoints_for_trip(d, r.row_id)
+            last_loc = None
+            if not wp_df.empty:
+                try:
+                    last = wp_df.iloc[-1]
+                    last_loc = (float(last["Lat"]), float(last["Lng"]))
+                except Exception:
+                    pass
             with st.container(border=True):
                 st.markdown(f"**{r.Plate}** · {r.From} → {r.To} · "
                             f"Driver: **{r.Driver}**")
                 started = eth_fmt(r.Start_Time) if pd.notna(r.Start_Time) else "?"
                 st.caption(f"Started: {started} · "
-                           f"Location: ({r.Start_Lat:.4f}, {r.Start_Lng:.4f})")
-                m = folium.Map(location=[r.Start_Lat, r.Start_Lng],
-                               zoom_start=10, height=280)
-                folium.Marker(
-                    [r.Start_Lat, r.Start_Lng],
-                    popup=f"{r.Plate} · {r.Driver}",
-                    icon=folium.Icon(color="blue", icon="truck"),
-                ).add_to(m)
-                try:
-                    st_folium(m, use_container_width=True, height=280,
-                              key=f"live_{r.row_id}")
-                except Exception:
-                    pass
+                           f"{len(wp_df)} waypoints")
+                trip_trail_map(
+                    start=(r.Start_Lat, r.Start_Lng),
+                    end=None,
+                    waypoints_df=wp_df,
+                    current=last_loc,
+                    height=280,
+                    key_suffix=f"dash_live_{r.row_id}",
+                )
 
     if HAS_PX:
         erp_section("Analytics")
@@ -1736,7 +2056,7 @@ def page_maintenance(d):
 
 
 # ---------------------------------------------------------------------------
-# MANAGER: Trips — NOW WITH MAP VIEW TAB
+# MANAGER: Trips
 # ---------------------------------------------------------------------------
 def page_trips(d):
     veh, drv, trips = d["Vehicles"], d["Drivers"], d["Trips"]
@@ -1748,7 +2068,6 @@ def page_trips(d):
     tab_appr, tab_map, tab_rec, tab_hist = st.tabs(
         ["✅ Pending Approval", "🗺️ Map View", "🛣️ Log Trip", "📋 History"])
 
-    # === Pending Approval (unchanged) ===
     with tab_appr:
         pending = (trips[trips["Approval_Status"].str.lower() == "pending"]
                    if not trips.empty else pd.DataFrame())
@@ -1793,21 +2112,18 @@ def page_trips(d):
                                "warning")
                         flash(f"Rejected {r.From} → {r.To}")
 
-    # === NEW: Map View — see routes of completed + in-progress trips ===
     with tab_map:
         if not HAS_FOLIUM:
-            st.warning("Install `streamlit-folium` to see the map. "
-                       "The route data is still saved to the sheet.")
-            # Fallback: show as table
-            routed = trips[(trips.get("Start_Lat", pd.Series()).notna())
-                          & (trips.get("End_Lat", pd.Series()).notna())] \
-                     if "Start_Lat" in trips.columns else pd.DataFrame()
+            st.warning("Install `streamlit-folium` to see the map.")
+            routed = pd.DataFrame()
+            if "Start_Lat" in trips.columns:
+                routed = trips[(trips["Start_Lat"].notna()) &
+                               (trips["End_Lat"].notna())]
             if not routed.empty:
                 st.dataframe(routed[["Date", "Plate", "Driver", "From", "To",
                                       "Route_KM", "Distance", "Status"]],
                              hide_index=True, use_container_width=True)
         else:
-            # Filters
             c1, c2, c3 = st.columns(3)
             only_completed = c1.checkbox("Completed only", value=True,
                                          key="map_filter_completed")
@@ -1822,7 +2138,6 @@ def page_trips(d):
             driver_filter = c3.selectbox("Driver filter", ["All"] + all_drivers,
                                          key="map_driver_filter")
 
-            # Determine trips to show
             if "Start_Lat" not in trips.columns:
                 routed = pd.DataFrame()
             else:
@@ -1835,7 +2150,6 @@ def page_trips(d):
                 if driver_filter != "All":
                     routed = routed[routed["Driver"] == driver_filter]
 
-            # In progress trips
             in_prog = get_in_progress(trips)
             if plate_filter != "All":
                 in_prog = in_prog[in_prog["Plate"] == plate_filter]
@@ -1845,53 +2159,69 @@ def page_trips(d):
             if routed.empty and in_prog.empty:
                 st.info("No routed trips match the filters.")
             else:
-                # Summary
                 total_route = routed["Route_KM"].sum() \
-                    if "Route_KM" in routed.columns else 0
+                    if "Route_KM" in routed.columns and not routed.empty else 0
                 total_dist = routed["Distance"].sum() \
-                    if "Distance" in routed.columns else 0
+                    if "Distance" in routed.columns and not routed.empty else 0
                 erp_kpi_html([
                     ("Trips Shown", str(len(routed) + len(in_prog)),
-                     f"{len(routed)} completed, {len(in_prog)} in progress", ""),
+                     f"{len(routed)} done, {len(in_prog)} live", ""),
                     ("Total Route KM", f"{total_route:,.0f} km",
                      "Straight-line sum", ""),
                     ("Total Distance", f"{total_dist:,.0f} km",
                      "Actual driven", ""),
                 ])
 
-                # In progress trips
                 if not in_prog.empty:
-                    erp_section("🔵 In Progress Trips")
+                    erp_section("🔵 In Progress Trips", "Live trails")
                     for r in in_prog.itertuples():
                         with st.container(border=True):
+                            wp_df = get_waypoints_for_trip(d, r.row_id)
+                            last_loc = None
+                            if not wp_df.empty:
+                                try:
+                                    last = wp_df.iloc[-1]
+                                    last_loc = (float(last["Lat"]), float(last["Lng"]))
+                                except Exception:
+                                    pass
+
+                            c1, c2, c3 = st.columns(3)
+                            c1.metric("Waypoints", len(wp_df))
+                            if last_loc:
+                                c2.metric("Current Lat", f"{last_loc[0]:.4f}")
+                                c3.metric("Current Lng", f"{last_loc[1]:.4f}")
+                            else:
+                                c2.metric("Current Lat", "–")
+                                c3.metric("Current Lng", "–")
+
                             st.markdown(f"**{r.Plate}** · {r.From} → {r.To} · "
                                         f"Driver: **{r.Driver}**")
-                            st.caption(f"Started: {eth_fmt(r.Start_Time)} · "
-                                       f"Location: ({r.Start_Lat:.4f}, {r.Start_Lng:.4f})")
-                            m = folium.Map(location=[r.Start_Lat, r.Start_Lng],
-                                           zoom_start=10, height=300)
-                            folium.Marker(
-                                [r.Start_Lat, r.Start_Lng],
-                                popup=f"{r.Plate} · {r.Driver}",
-                                icon=folium.Icon(color="blue", icon="truck"),
-                            ).add_to(m)
-                            try:
-                                st_folium(m, use_container_width=True, height=300,
-                                          key=f"mgr_live_{r.row_id}")
-                            except Exception:
-                                pass
+                            started = eth_fmt(r.Start_Time) if pd.notna(r.Start_Time) else "?"
+                            st.caption(f"Started: {started}")
+                            if not wp_df.empty:
+                                st.caption(f"Last update: "
+                                          f"{wp_df.iloc[-1]['Timestamp']}")
+                            else:
+                                st.caption("_No location updates yet_")
 
-                # Completed trips with routes
+                            trip_trail_map(
+                                start=(r.Start_Lat, r.Start_Lng),
+                                end=None,
+                                waypoints_df=wp_df,
+                                current=last_loc,
+                                height=380,
+                                key_suffix=f"mgr_trail_{r.row_id}",
+                            )
+
                 if not routed.empty:
                     erp_section(f"🟢 Completed Trips ({len(routed)})",
-                                "Click a trip to see the route")
+                                "Full route trails")
                     for r in routed.sort_values("Date", ascending=False).head(30).itertuples():
                         with st.container(border=True):
                             st.markdown(
                                 f"**{r.Plate}** · {r.From} → {r.To} · "
                                 f"Driver: **{r.Driver}** · "
                                 f"🗓️ {eth_fmt(r.Date)}")
-                            # Distance metrics
                             cols = st.columns(4)
                             cols[0].metric("Route (straight)",
                                            f"{r.Route_KM:.1f} km"
@@ -1903,16 +2233,15 @@ def page_trips(d):
                                            if pd.notna(r.Revenue) else "–")
                             cols[3].metric("Status", r.Status)
 
-                            # Route map
-                            start = (r.Start_Lat, r.Start_Lng)
-                            end = (r.End_Lat, r.End_Lng)
-                            route_map(start, end,
-                                       route_km=r.Route_KM
-                                       if pd.notna(r.Route_KM) else None,
-                                       height=380,
-                                       key_suffix=f"mgr_done_{r.row_id}")
+                            wp_df = get_waypoints_for_trip(d, r.row_id)
+                            trip_trail_map(
+                                start=(r.Start_Lat, r.Start_Lng),
+                                end=(r.End_Lat, r.End_Lng),
+                                waypoints_df=wp_df,
+                                height=380,
+                                key_suffix=f"mgr_done_{r.row_id}",
+                            )
 
-    # === Log Trip (unchanged) ===
     with tab_rec:
         with st.form("trip_form", clear_on_submit=True):
             c1, c2, c3 = st.columns(3)
@@ -1940,9 +2269,7 @@ def page_trips(d):
                         date, plate, driver, frm, to, sk, ek if ek else "",
                         dist, cargo, rev, status, driver, "Approved",
                         "Manager", "",
-                        "", "", "", "",  # Start/End Lat/Lng
-                        "", "",          # Start/End Time
-                        "",              # Route_KM
+                        "", "", "", "", "", "", "",
                     ])
                     p = veh[veh["Plate"] == plate]
                     if not p.empty and ek > p.iloc[0]["Odometer"]:
@@ -1950,7 +2277,6 @@ def page_trips(d):
                                      {"Odometer": ek})
                     flash(f"Saved trip {frm} → {to} ({dist:,.0f} km)")
 
-    # === History (unchanged, but with route column) ===
     with tab_hist:
         if trips.empty:
             st.info("No trips yet.")
@@ -2377,7 +2703,6 @@ def page_reports(d, start, end, period_label):
         erp_section("Driver Performance")
         st.dataframe(driver_df, hide_index=True, use_container_width=True)
 
-    # NEW: Completed trips with route
     routed = get_completed_with_route(t)
     trip_df = pd.DataFrame()
     if not routed.empty:
@@ -2428,7 +2753,7 @@ def main():
     try:
         data = load_all()
     except KeyError as e:
-        st.error(f"Missing secret: {e}. Add `fleet_url` and `gcp_service_account` to secrets.")
+        st.error(f"Missing secret: {e}. Add `fleet_url` and `gcp_service_account`.")
         st.stop()
     except Exception as e:
         st.error("Could not read data. Wait a minute and try again.")
