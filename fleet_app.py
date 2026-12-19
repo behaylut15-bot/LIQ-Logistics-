@@ -312,6 +312,21 @@ button[kind="primary"] p, button[kind="primaryFormSubmit"] p, [data-testid="stBa
 [data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"] { background: #181B21 !important; border: 1px solid #262A33 !important; color: #F8FAFC !important; }
 [data-testid="stCaptionContainer"], .stCaption { color: #9CA3AF !important; }
 [data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li { color: #E5E7EB; }
+div[role="radiogroup"] label p { color: #B6BDC9 !important; font-weight: 600 !important; }
+div[role="radiogroup"] label:has(input:checked) p { color: #D4AF37 !important; }
+label[data-baseweb="radio"] > div:first-child { background: #181B21 !important; border: 2px solid #4B5563 !important; }
+label[data-baseweb="radio"]:has(input:checked) > div:first-child { background: #D4AF37 !important; border-color: #D4AF37 !important; }
+label[data-baseweb="radio"]:has(input:checked) > div:first-child > div { background: #090A0C !important; }
+label[data-baseweb="checkbox"] > span:first-child { background: #181B21 !important; border: 2px solid #4B5563 !important; }
+label[data-baseweb="checkbox"]:has(input:checked) > span:first-child { background: #D4AF37 !important; border-color: #D4AF37 !important; }
+[data-testid="stMetricDelta"] { background: rgba(16,185,129,.16) !important; border-radius: 999px; padding: 2px 10px 2px 6px; width: fit-content; }
+[data-testid="stMetricDelta"], [data-testid="stMetricDelta"] * { color: #34D399 !important; fill: #34D399 !important; }
+[data-testid="stMetricDelta"][class*="Negative"], [data-testid="stMetricDelta"]:has(svg[data-testid="stMetricDeltaIcon-Down"]) { background: rgba(239,68,68,.16) !important; }
+[data-testid="stMetricDelta"]:has(svg[data-testid="stMetricDeltaIcon-Down"]), [data-testid="stMetricDelta"]:has(svg[data-testid="stMetricDeltaIcon-Down"]) * { color: #F87171 !important; fill: #F87171 !important; }
+[data-testid="stAlert"], [data-testid="stAlertContainer"] { background: #141922 !important; border: 1px solid #262A33 !important; border-left: 4px solid #D4AF37 !important; border-radius: 12px !important; }
+[data-testid="stAlert"] *, [data-testid="stAlertContainer"] * { color: #E5E7EB !important; }
+[data-testid="stExpander"] summary, [data-testid="stExpander"] summary * { color: #E5E7EB !important; }
+[data-testid="stTable"], [data-testid="stDataFrame"] { color-scheme: dark; }
 html, body, .stApp { color-scheme: dark !important; }
 section[data-testid="stSidebar"] { backdrop-filter: blur(10px); }
 section[data-testid="stSidebar"] div[role="radiogroup"] label { width: 100%; }
@@ -2902,7 +2917,7 @@ def page_tyres(d):
     if not plates:
         st.info("Add a vehicle first.")
         return
-    erp_section("🛞 Add / Update Tyre")
+    erp_section("⚙️ Add / Update Tyre")
     with st.form("tyre_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
         plate = c1.selectbox("Vehicle", plates)
@@ -3382,7 +3397,7 @@ def main():
         ("deliv", "🚚 Deliveries"),
         ("fuel",  "⛽ Fuel"),
         ("maint", "🔧 Maintenance"),
-        ("tyres", "🛞 Tyres"),
+        ("tyres", "⚙️ Tyres"),
         ("parts", "📦 Parts"),
         ("exp",   "💰 Expenses"),
         ("veh",   "🚛 Fleet"),
