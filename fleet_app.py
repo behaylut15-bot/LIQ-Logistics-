@@ -1,5 +1,5 @@
 """
-FLEET COMMAND v6.3 - Exact Location & Exact KM (Bugfix Release)
+FLEET COMMAND v7.0 - Exact Location & Exact KM (Bugfix Release)
 ===============================================================
 Fixes:
   * Fixed TypeError in vehicle_health() (getattr instead of v[col])
@@ -26,6 +26,7 @@ from functools import lru_cache
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 try:
     import gspread
@@ -262,6 +263,43 @@ button[kind="primary"]::after {{ content: ""; position: absolute; top: 0; left: 
 }}
 </style>
 """, unsafe_allow_html=True)
+
+
+EXTRA_CSS = """
+<style>
+@keyframes fadeIn { from {opacity:0; transform: translateY(8px);} to {opacity:1; transform:none;} }
+@keyframes gpsRing { 0%{transform:scale(.5);opacity:.9} 100%{transform:scale(2.2);opacity:0} }
+@keyframes floatY { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-3px)} }
+@keyframes borderFlow { 0%{background-position:0% 50%} 100%{background-position:200% 50%} }
+.stTabs [data-baseweb="tab-panel"] { animation: fadeIn .35s ease-out; }
+.erp-kpi:nth-child(2){animation-delay:.06s} .erp-kpi:nth-child(3){animation-delay:.12s}
+.erp-kpi:nth-child(4){animation-delay:.18s} .erp-kpi:nth-child(5){animation-delay:.24s}
+.stButton > button:hover, .stLinkButton > a:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(0,0,0,.45); border-color: rgba(212,175,55,.6) !important; }
+.stLinkButton > a { border-radius: 10px !important; }
+.stToggle label p { font-weight: 700 !important; font-size: 13.5px !important; }
+.gps-card { position: relative; overflow: hidden; display:flex; align-items:center; gap:14px;
+  padding: 14px 16px; border-radius: 16px; margin: 4px 0 14px;
+  background: linear-gradient(135deg, rgba(24,27,33,.96), rgba(15,17,22,.98));
+  border: 1px solid #262A33; animation: slideUp .4s ease-out; }
+.gps-card::before { content:""; position:absolute; left:0; right:0; top:0; height:2px;
+  background: linear-gradient(90deg, transparent, var(--gc), transparent); background-size:200% 100%; animation: borderFlow 3s linear infinite; }
+.gps-card.ok { --gc:#10B981; border-color: rgba(16,185,129,.45); }
+.gps-card.wait { --gc:#F59E0B; border-color: rgba(245,158,11,.45); }
+.gps-orb { position:relative; width:44px; height:44px; flex:0 0 44px; display:flex; align-items:center; justify-content:center; font-size:20px; }
+.gps-orb i { position:absolute; inset:6px; border-radius:50%; border:2px solid var(--gc); animation: gpsRing 2s infinite ease-out; }
+.gps-orb i:nth-child(2){ animation-delay:1s; }
+.gps-title { font-weight:700; font-size:14px; color:#F8FAFC; }
+.gps-sub { font-size:12px; color:#9CA3AF; margin-top:2px; font-variant-numeric: tabular-nums; }
+.gps-chip { margin-left:auto; font-size:10.5px; font-weight:800; letter-spacing:1px; padding:4px 10px; border-radius:999px; color:var(--gc); border:1px solid var(--gc); background: rgba(255,255,255,.03); white-space:nowrap; }
+.st-key-gps_widget { background:#111317; border:1px dashed rgba(212,175,55,.45); border-radius:14px; padding:6px 10px; margin-bottom:12px; transition: all .2s; }
+.st-key-gps_widget:hover { border-color:#D4AF37; box-shadow:0 0 0 4px rgba(212,175,55,.12); }
+.st-key-gps_widget iframe { border-radius: 10px; }
+.map-shell { border-radius: 16px; overflow: hidden; border: 1px solid rgba(212,175,55,.35); box-shadow: 0 10px 30px rgba(0,0,0,.5); animation: fadeIn .4s ease-out; }
+[data-testid="stCustomComponentV1"] iframe, iframe[title*="st_folium"] { border-radius: 14px; }
+@media (prefers-reduced-motion: reduce) { * { animation-duration: .001s !important; animation-iteration-count: 1 !important; transition: none !important; } }
+</style>
+"""
+st.markdown(EXTRA_CSS, unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
 # Schema (Trips has 28 columns including To_Lat, To_Lng)
@@ -608,114 +646,193 @@ def gmaps_directions_url(origin=None, destination=None, dest_text=None):
     return "&".join(parts)
 
 
-def map_pick_coords(prefix, center=None, height=280):
-    """Interactive Folium map where user taps to drop a pin. Returns (lat,lng) or None."""
+
+def _pin_icon(emoji, bg, pulse=False):
+    ring = (f'<span style="position:absolute;inset:-6px;border-radius:50%;border:2px solid {bg};'
+            f'animation:mp 1.8s infinite ease-out"></span>') if pulse else ""
+    return folium.DivIcon(
+        icon_size=(34, 34), icon_anchor=(17, 17),
+        html=f'<div style="position:relative;width:34px;height:34px;border-radius:50%;background:{bg};'
+             f'display:flex;align-items:center;justify-content:center;font-size:17px;'
+             f'border:3px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,.55)">{ring}{emoji}</div>')
+
+
+def fleet_map(key, start=None, dest=None, current=None, waypoints_df=None,
+              pick_key=None, height=340, label="🗺️ View Map", default_on=False):
+    """ONE map per trip, shown only when the person flips the 'View Map' toggle.
+    If pick_key is set, tapping the map drops an orange pin (returned)."""
+    pin_state = f"_map_pin_{pick_key}" if pick_key else None
+    pin = st.session_state.get(pin_state) if pin_state else None
     if not HAS_FOLIUM:
-        return None
-    if center is None or not is_valid_coord(center[0], center[1]):
-        center = DEFAULT_SHOWROOM_COORDS
-    key = f"_map_pin_{prefix}"
-    m = folium.Map(location=list(center), zoom_start=13, height=height)
-    m.add_child(folium.LatLngPopup())
-    if st.session_state.get(key):
-        folium.Marker(st.session_state[key], popup=f"📍 {st.session_state[key][0]:.5f}, {st.session_state[key][1]:.5f}",
-                      icon=folium.Icon(color="orange", icon="map-pin")).add_to(m)
+        return pin
+    if not st.toggle(label, key=f"vm_{key}", value=default_on):
+        return pin
+
+    from folium import plugins
+    pts = []
+    for p in (start, dest, current, pin):
+        if p and is_valid_coord(p[0], p[1]):
+            pts.append((float(p[0]), float(p[1])))
+    trail = []
+    if waypoints_df is not None and not waypoints_df.empty:
+        for r in waypoints_df.itertuples():
+            try:
+                la, ln = float(r.Lat), float(r.Lng)
+                if is_valid_coord(la, ln):
+                    trail.append((la, ln))
+            except Exception:
+                continue
+    pts += trail
+    center = pts[0] if pts else DEFAULT_SHOWROOM_COORDS
+
+    m = folium.Map(location=list(center), zoom_start=14, tiles=None,
+                   control_scale=True, zoom_control=True)
+    folium.TileLayer("CartoDB dark_matter", name="Dark", control=True).add_to(m)
+    folium.TileLayer("OpenStreetMap", name="Street", control=True).add_to(m)
+    folium.TileLayer(
+        tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        attr="Esri", name="Satellite", control=True).add_to(m)
+    m.get_root().header.add_child(folium.Element(
+        "<style>@keyframes mp{0%{transform:scale(.6);opacity:.9}100%{transform:scale(1.9);opacity:0}}"
+        ".leaflet-container{background:#0C0F16;font-family:'Plus Jakarta Sans',sans-serif}</style>"))
+
+    if start and is_valid_coord(*start):
+        folium.Marker(start, tooltip="Start", icon=_pin_icon("🟢", "#10B981")).add_to(m)
+    if dest and is_valid_coord(*dest):
+        folium.Marker(dest, tooltip="Destination", icon=_pin_icon("🏁", "#EF4444")).add_to(m)
+    if current and is_valid_coord(*current):
+        folium.Marker(current, tooltip="Truck now", icon=_pin_icon("🚚", "#38BDF8", pulse=True)).add_to(m)
+    if pin:
+        folium.Marker(pin, tooltip="Your pin", icon=_pin_icon("📍", "#F59E0B", pulse=True)).add_to(m)
+    for la, ln in trail:
+        folium.CircleMarker([la, ln], radius=3, color=CASHMERE_HEX, fill=True, fill_opacity=.8).add_to(m)
+
+    line = []
+    if start and is_valid_coord(*start):
+        line.append(tuple(start))
+    line += trail
+    tip = current if (current and is_valid_coord(*current)) else None
+    if tip:
+        line.append(tuple(tip))
+    if len(line) > 1:  # travelled path - solid gold
+        folium.PolyLine(line, color=CASHMERE_HEX, weight=5, opacity=.95).add_to(m)
+    nxt = tip or (tuple(start) if start and is_valid_coord(*start) else None)
+    if nxt and dest and is_valid_coord(*dest):  # remaining - animated
+        plugins.AntPath([nxt, tuple(dest)], color="#38BDF8", pulse_color="#ffffff",
+                        weight=4, delay=900, dash_array=[10, 20]).add_to(m)
+
+    plugins.Fullscreen(position="topright").add_to(m)
+    folium.LayerControl(collapsed=True, position="topleft").add_to(m)
+    if len(pts) > 1:
+        m.fit_bounds(pts, padding=(40, 40), max_zoom=16)
+    elif pts:
+        m.location = list(pts[0])
+
+    st.markdown('<div class="map-shell">', unsafe_allow_html=True)
     try:
-        res = st_folium(m, use_container_width=True, height=height, key=f"fmap_{prefix}")
+        res = st_folium(m, use_container_width=True, height=height, key=f"fm_{key}",
+                        returned_objects=["last_clicked"] if pick_key else [])
     except Exception:
         res = None
-    if res and res.get("last_clicked"):
-        la = float(res["last_clicked"]["lat"])
-        ln = float(res["last_clicked"]["lng"])
-        if is_valid_coord(la, ln):
-            st.session_state[key] = (la, ln)
-    pin = st.session_state.get(key)
-    if pin:
-        c1, c2 = st.columns([2, 1])
-        c1.success(f"📍 Map pin: **{pin[0]:.6f}, {pin[1]:.6f}**")
-        if c2.button("Clear", key=f"clr_{prefix}", use_container_width=True):
-            st.session_state.pop(key, None)
-            st.rerun()
-    else:
-        st.caption("👆 Tap the map to drop a pin (or use GPS button above)")
+    st.markdown('</div>', unsafe_allow_html=True)
+
+    if pick_key:
+        if res and res.get("last_clicked"):
+            la, ln = float(res["last_clicked"]["lat"]), float(res["last_clicked"]["lng"])
+            if is_valid_coord(la, ln) and st.session_state.get(pin_state) != (la, ln):
+                st.session_state[pin_state] = (la, ln)
+                st.rerun()
+        pin = st.session_state.get(pin_state)
+        if pin:
+            c1, c2 = st.columns([3, 1])
+            c1.success(f"📍 Pin set: {pin[0]:.6f}, {pin[1]:.6f}")
+            if c2.button("Clear", key=f"clr_{pick_key}", use_container_width=True):
+                st.session_state.pop(pin_state, None)
+                st.rerun()
+        else:
+            st.caption("👆 Tap the map to drop a pin")
     return pin
 
 
+def map_pick_coords(prefix, center=None, height=280):
+    return fleet_map(prefix, start=None, dest=center, pick_key=prefix, height=height,
+                     label="🗺️ View Map / drop pin")
+
+
 def route_map_simple(start, end, height=280, key_suffix=""):
-    if not HAS_FOLIUM or not (is_valid_coord(start[0], start[1]) and
-                               is_valid_coord(end[0], end[1])):
-        return
-    center = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]
-    span = max(abs(start[0] - end[0]), abs(start[1] - end[1]))
-    zoom = 14 if span < 0.05 else 12 if span < 0.2 else 11 if span < 0.5 else 10 if span < 1.0 else 8
-    m = folium.Map(location=center, zoom_start=zoom, height=height)
-    folium.Marker(start, popup="🟢 Start",
-                  icon=folium.Icon(color="green", icon="play")).add_to(m)
-    folium.Marker(end, popup="🔴 End",
-                  icon=folium.Icon(color="red", icon="stop")).add_to(m)
-    folium.PolyLine([start, end], color=CASHMERE_HEX, weight=3,
-                    opacity=0.85, dash_array="6,6").add_to(m)
-    try:
-        st_folium(m, use_container_width=True, height=height, key=f"rm_{key_suffix}")
-    except Exception:
-        pass
+    fleet_map(f"rm_{key_suffix}", start=start, dest=end, height=height)
 
 
 def trip_trail_map(start, end, waypoints_df=None, current=None,
                    height=320, key_suffix=""):
-    if not HAS_FOLIUM:
-        return
-    pts = []
-    if start and is_valid_coord(start[0], start[1]):
-        pts.append(start)
-    if waypoints_df is not None and not waypoints_df.empty:
-        for r in waypoints_df.itertuples():
-            try:
-                la, ln = float(r.Lat), float(r.Lng)
-                if is_valid_coord(la, ln):
-                    pts.append((la, ln))
-            except Exception:
-                continue
-    if end and is_valid_coord(end[0], end[1]):
-        pts.append(end)
-    elif current and is_valid_coord(current[0], current[1]):
-        pts.append(current)
-    if not pts:
-        return
+    fleet_map(f"tr_{key_suffix}", start=start, dest=end, current=current,
+              waypoints_df=waypoints_df, height=height)
 
-    center = [sum(p[0] for p in pts) / len(pts),
-              sum(p[1] for p in pts) / len(pts)]
-    zoom = 7
-    if len(pts) > 1:
-        span = max(max(p[0] for p in pts) - min(p[0] for p in pts),
-                   max(p[1] for p in pts) - min(p[1] for p in pts))
-        zoom = 14 if span < 0.05 else 12 if span < 0.2 else 11 if span < 0.5 else 10 if span < 1.0 else 8
-    m = folium.Map(location=center, zoom_start=zoom, height=height)
-    if start and is_valid_coord(start[0], start[1]):
-        folium.Marker(start, popup="🟢 Start",
-                      icon=folium.Icon(color="green", icon="play")).add_to(m)
-    if end and is_valid_coord(end[0], end[1]):
-        folium.Marker(end, popup="🔴 End",
-                      icon=folium.Icon(color="red", icon="stop")).add_to(m)
-    elif current and is_valid_coord(current[0], current[1]):
-        folium.Marker(current, popup="🔵 Current",
-                      icon=folium.Icon(color="blue", icon="truck")).add_to(m)
-    if waypoints_df is not None and not waypoints_df.empty:
-        for r in waypoints_df.itertuples():
-            try:
-                la, ln = float(r.Lat), float(r.Lng)
-                if is_valid_coord(la, ln):
-                    folium.CircleMarker([la, ln], radius=3, color=CASHMERE_HEX,
-                                        fill=True, fill_opacity=0.75).add_to(m)
-            except Exception:
-                continue
-    if len(pts) > 1:
-        folium.PolyLine(pts, color=CASHMERE_HEX, weight=3,
-                        opacity=0.85, dash_array="6,6").add_to(m)
-    try:
-        st_folium(m, use_container_width=True, height=height, key=f"trail_{key_suffix}")
-    except Exception:
-        pass
+
+def slide_action(key, text, kind="start", btn_label="Confirm"):
+    """Slide-to-confirm control. A hidden st.button does the real work;
+    sliding all the way clicks it. Returns True on the rerun after the slide."""
+    clicked = st.button(btn_label, key=key)
+    pal = {"start": ("#10B981", "#065F46", "▶"), "end": ("#EF4444", "#7F1D1D", "■")}[kind]
+    st.markdown(f"<style>.st-key-{key}{{position:absolute!important;left:-9999px;"
+                f"height:1px;width:1px;overflow:hidden;opacity:0}}</style>", unsafe_allow_html=True)
+    html = """
+<style>
+ *{box-sizing:border-box;margin:0;font-family:'Plus Jakarta Sans','Segoe UI',sans-serif}
+ body{background:transparent}
+ #t{position:relative;height:62px;border-radius:40px;overflow:hidden;user-select:none;touch-action:none;
+    background:linear-gradient(135deg,%DARK%,#111317);border:1.5px solid %C%88;box-shadow:0 6px 22px rgba(0,0,0,.5),inset 0 0 20px %C%22}
+ #f{position:absolute;left:0;top:0;bottom:0;width:62px;background:linear-gradient(90deg,%C%55,%C%);opacity:.9;border-radius:40px}
+ #lbl{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#F8FAFC;font-weight:800;
+    letter-spacing:1.6px;font-size:13px;padding-left:44px;text-transform:uppercase;
+    background:linear-gradient(90deg,#9CA3AF 0%,#fff 50%,#9CA3AF 100%);background-size:200% 100%;
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:sh 2.4s linear infinite}
+ @keyframes sh{0%{background-position:200% 0}100%{background-position:-200% 0}}
+ #h{position:absolute;left:5px;top:5px;width:52px;height:52px;border-radius:50%;background:%C%;color:#0b0c0e;
+    display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:900;cursor:grab;
+    box-shadow:0 4px 14px rgba(0,0,0,.55);animation:nudge 2.2s ease-in-out infinite}
+ #h.drag{cursor:grabbing;animation:none}
+ @keyframes nudge{0%,100%{transform:translateX(0)}50%{transform:translateX(7px)}}
+ .arrows{position:absolute;right:20px;top:0;bottom:0;display:flex;align-items:center;color:%C%;font-size:22px;letter-spacing:-6px;opacity:.7}
+ #t.done #h{transition:left .2s}
+</style>
+<div id="t"><div id="f"></div><div id="lbl">%TEXT%</div><div class="arrows">›››</div><div id="h">%ICON%</div></div>
+<script>
+const t=document.getElementById('t'),h=document.getElementById('h'),f=document.getElementById('f'),lbl=document.getElementById('lbl');
+let drag=false,x0=0,max=0,done=false;
+function setX(x){x=Math.max(0,Math.min(max,x));h.style.left=(5+x)+'px';f.style.width=(62+x)+'px';lbl.style.opacity=Math.max(0,1-x/(max*.6));return x}
+function down(e){if(done)return;drag=true;h.classList.add('drag');max=t.clientWidth-62;x0=(e.touches?e.touches[0].clientX:e.clientX)-(parseFloat(h.style.left||5)-5);e.preventDefault()}
+function move(e){if(!drag)return;const cx=e.touches?e.touches[0].clientX:e.clientX;setX(cx-x0)}
+function up(){if(!drag)return;drag=false;h.classList.remove('drag');
+  const x=parseFloat(h.style.left||5)-5;
+  if(x>max*.88){done=true;setX(max);h.textContent='✓';if(navigator.vibrate)navigator.vibrate(40);
+    try{const b=window.parent.document.querySelector('.st-key-%KEY% button');if(b)b.click();}catch(err){lbl.textContent='Tap again';}
+    setTimeout(()=>{done=false;h.style.transition='left .35s';f.style.transition='width .35s';setX(0);h.textContent='%ICON%';lbl.style.opacity=1;
+      setTimeout(()=>{h.style.transition='';f.style.transition=''},400)},2200);
+  }else{h.style.transition='left .3s';f.style.transition='width .3s';setX(0);lbl.style.opacity=1;setTimeout(()=>{h.style.transition='';f.style.transition=''},320)}}
+h.addEventListener('mousedown',down);h.addEventListener('touchstart',down,{passive:false});
+window.addEventListener('mousemove',move);window.addEventListener('touchmove',move,{passive:false});
+window.addEventListener('mouseup',up);window.addEventListener('touchend',up);
+</script>"""
+    html = (html.replace("%C%", pal[0]).replace("%DARK%", pal[1]).replace("%TEXT%", text)
+                .replace("%ICON%", pal[2]).replace("%KEY%", key))
+    components.html(html, height=72)
+    return clicked
+
+
+def gps_card(lat, lng, acc):
+    ok = is_valid_coord(lat, lng)
+    if ok:
+        q = "EXCELLENT" if (acc or 999) <= 15 else "GOOD" if (acc or 999) <= 50 else "WEAK"
+        sub = f"{lat:.6f}, {lng:.6f}" + (f" · ±{acc:.0f} m" if acc else "")
+        st.markdown(f'<div class="gps-card ok"><div class="gps-orb"><i></i><i></i>📡</div>'
+                    f'<div><div class="gps-title">Location locked</div><div class="gps-sub">{sub}</div></div>'
+                    f'<span class="gps-chip">{q}</span></div>', unsafe_allow_html=True)
+    else:
+        st.markdown('<div class="gps-card wait"><div class="gps-orb"><i></i><i></i>📍</div>'
+                    '<div><div class="gps-title">Waiting for location…</div>'
+                    '<div class="gps-sub">Tap the target button below and allow location access</div></div>'
+                    '<span class="gps-chip">SEARCHING</span></div>', unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1476,28 +1593,24 @@ def driver_portal(d, user):
             ("Odometer", f"{odo:,.0f} km", "Current reading", ""),
         ])
 
-    # --- FIXED GPS CAPTURE: visible widget at top, stored in session_state ---
+    # --- GPS capture (styled) ---
     gps_lat, gps_lng, gps_acc = None, None, None
     if HAS_GEOLOC:
-        try:
-            gps = streamlit_geolocation()
-            if gps and gps.get("latitude") is not None and gps.get("longitude") is not None:
-                la, ln = float(gps["latitude"]), float(gps["longitude"])
-                if is_valid_coord(la, ln):
-                    gps_lat, gps_lng, gps_acc = la, ln, gps.get("accuracy")
-                    st.session_state["_last_gps"] = (la, ln, gps_acc)
-        except Exception:
-            pass
+        with st.container(key="gps_widget"):
+            st.caption("🎯 Tap to get / refresh my exact location")
+            try:
+                gps = streamlit_geolocation()
+                if gps and gps.get("latitude") is not None and gps.get("longitude") is not None:
+                    la, ln = float(gps["latitude"]), float(gps["longitude"])
+                    if is_valid_coord(la, ln):
+                        gps_lat, gps_lng, gps_acc = la, ln, gps.get("accuracy")
+                        st.session_state["_last_gps"] = (la, ln, gps_acc)
+            except Exception:
+                pass
     saved_gps = st.session_state.get("_last_gps")
     if saved_gps and not is_valid_coord(gps_lat, gps_lng):
         gps_lat, gps_lng, gps_acc = saved_gps
-
-    if is_valid_coord(gps_lat, gps_lng):
-        st.success(f"📡 **Live GPS:** {gps_lat:.6f}, {gps_lng:.6f}"
-                   + (f" (±{gps_acc:.0f}m)" if gps_acc else ""))
-    else:
-        st.warning("📡 **GPS not detected.** Allow location permission in browser, "
-                   "or use the map pin / manual coordinates below.")
+    gps_card(gps_lat, gps_lng, gps_acc)
 
     in_progress = get_in_progress(trips, my_name)
     ready = get_ready_to_start(trips, my_name)
@@ -1551,31 +1664,21 @@ def driver_portal(d, user):
                 to_lat = getattr(r, "To_Lat", 0.0) or 0.0
                 to_lng = getattr(r, "To_Lng", 0.0) or 0.0
 
-                if is_valid_coord(s_lat, s_lng):
-                    st.caption(f"🟢 Exact Start: **{float(s_lat):.6f}, {float(s_lng):.6f}**")
-                    st.link_button("🗺️ View Start on Google Maps",
-                                   gmaps_view_url(s_lat, s_lng),
-                                   use_container_width=True)
-                else:
+                dest_coords = (to_lat, to_lng) if is_valid_coord(to_lat, to_lng) else None
+                cur_coords = (gps_lat, gps_lng) if is_valid_coord(gps_lat, gps_lng) else None
+                has_start = is_valid_coord(s_lat, s_lng)
+                if not has_start:
                     st.warning("⚠️ Start location missing from earlier record")
 
-                # Navigate button — uses exact destination coords if available
-                dest_coords = (to_lat, to_lng) if is_valid_coord(to_lat, to_lng) else None
-                if dest_coords:
-                    st.caption(f"🔴 Exact Destination: **{to_lat:.6f}, {to_lng:.6f}**")
                 nav_url = gmaps_directions_url(
-                    origin=(s_lat, s_lng) if is_valid_coord(s_lat, s_lng) else
-                           ((gps_lat, gps_lng) if is_valid_coord(gps_lat, gps_lng) else None),
+                    origin=(s_lat, s_lng) if has_start else cur_coords,
                     destination=dest_coords,
-                    dest_text=None if dest_coords else (r.To or None),
-                )
+                    dest_text=None if dest_coords else (r.To or None))
                 if nav_url:
-                    st.link_button("🧭  NAVIGATE IN GOOGLE MAPS",
-                                   nav_url, use_container_width=True, type="primary")
+                    st.link_button("🧭  NAVIGATE IN GOOGLE MAPS", nav_url,
+                                   use_container_width=True)
 
-                # Current GPS / road distance
-                cur_coords = (gps_lat, gps_lng) if is_valid_coord(gps_lat, gps_lng) else None
-                if cur_coords and is_valid_coord(s_lat, s_lng):
+                if cur_coords and has_start:
                     road_km, src = exact_road_distance((s_lat, s_lng), cur_coords)
                     st.info(f"📏 **Road distance so far: {road_km:.1f} km**  \n_Source: {src}_")
                     if st.button("📍 Save Current GPS Waypoint", key=f"wp_{r.row_id}",
@@ -1584,24 +1687,15 @@ def driver_portal(d, user):
                                       accuracy_m=gps_acc, notes="Live update")
                         flash(f"📍 Waypoint saved: {gps_lat:.6f}, {gps_lng:.6f}")
 
-                my_wps = get_waypoints_for_trip(d, r.row_id)
-                if is_valid_coord(s_lat, s_lng):
-                    trip_trail_map(
-                        start=(s_lat, s_lng),
-                        end=dest_coords,
-                        waypoints_df=my_wps,
-                        current=cur_coords,
-                        height=260,
-                        key_suffix=f"drv_trail_{r.row_id}",
-                    )
+                # ONE map, on demand. Tapping it only matters when GPS is missing.
+                end_pin = fleet_map(
+                    f"drv_end_{r.row_id}",
+                    start=(s_lat, s_lng) if has_start else None,
+                    dest=dest_coords, current=cur_coords,
+                    waypoints_df=get_waypoints_for_trip(d, r.row_id),
+                    pick_key=None if cur_coords else f"drv_end_{r.row_id}",
+                    height=300)
 
-                # End location: GPS -> map pin -> destination coords
-                st.markdown("##### 🏁 End Trip — Confirm END Location")
-                if cur_coords:
-                    st.caption(f"Using live GPS: {cur_coords[0]:.6f}, {cur_coords[1]:.6f}")
-                end_pin = map_pick_coords(f"drv_end_{r.row_id}",
-                                          center=dest_coords or cur_coords or
-                                                 ((s_lat, s_lng) if is_valid_coord(s_lat, s_lng) else None))
 
                 vrow = veh[veh["Plate"] == r.Plate]
                 cur_odo = float(vrow.iloc[0]["Odometer"]) if not vrow.empty else 0.0
@@ -1617,8 +1711,7 @@ def driver_portal(d, user):
                     min_value=0.0, step=1.0, format="%.0f",
                     value=float(default_end_odo), key=f"endodo_{r.row_id}")
 
-                if st.button("⏹️  END TRIP & REGISTER EXACT KM", type="primary",
-                             use_container_width=True, key=f"end_{r.row_id}"):
+                if slide_action(f"end_{r.row_id}", "Slide to end trip", "end", "END TRIP"):
                     lat_use, lng_use = None, None
                     if cur_coords:
                         lat_use, lng_use = cur_coords
@@ -1703,35 +1796,24 @@ def driver_portal(d, user):
                 to_lat = getattr(r, "To_Lat", 0.0) or 0.0
                 to_lng = getattr(r, "To_Lng", 0.0) or 0.0
                 dest_coords = (to_lat, to_lng) if is_valid_coord(to_lat, to_lng) else None
-                if dest_coords:
-                    st.caption(f"🔴 Destination: **{to_lat:.6f}, {to_lng:.6f}**")
-                    st.link_button("👁️  Preview Destination in Google Maps",
-                                   gmaps_view_url(to_lat, to_lng),
-                                   use_container_width=True)
-                elif r.To:
-                    st.link_button("👁️  Preview Destination in Google Maps",
-                                   gmaps_directions_url(dest_text=r.To),
+                if not dest_coords and r.To:
+                    st.link_button("🧭  Preview Destination", gmaps_directions_url(dest_text=r.To),
                                    use_container_width=True)
 
-                # START location selection: live GPS -> map pin -> geocoded From
-                st.markdown("##### 📍 Confirm START Location")
-                start_coords = None
-                if is_valid_coord(gps_lat, gps_lng):
-                    start_coords = (gps_lat, gps_lng)
-                    st.success(f"📡 Using live GPS: **{gps_lat:.6f}, {gps_lng:.6f}**")
-                else:
-                    st.caption("No live GPS — tap the map below to mark exact START, "
-                               "or it will geocode the 'From' address.")
-                    start_pin = map_pick_coords(
-                        f"drv_start_{r.row_id}",
-                        center=geocode_text(r.From or "Showroom") or DEFAULT_SHOWROOM_COORDS)
+                start_coords = (gps_lat, gps_lng) if is_valid_coord(gps_lat, gps_lng) else None
+                start_pin = fleet_map(
+                    f"drv_start_{r.row_id}", start=start_coords, dest=dest_coords,
+                    pick_key=None if start_coords else f"drv_start_{r.row_id}",
+                    height=300)
+                if not start_coords:
                     if start_pin:
                         start_coords = start_pin
                     else:
                         geo_from = geocode_text(r.From or "Showroom")
                         if geo_from:
                             start_coords = geo_from
-                            st.info(f"📍 From address geocoded: {geo_from[0]:.5f}, {geo_from[1]:.5f}")
+                            st.caption(f"📍 Using the 'From' address: {geo_from[0]:.5f}, {geo_from[1]:.5f}")
+
 
                 vrow = veh[veh["Plate"] == r.Plate]
                 cur_odo = float(vrow.iloc[0]["Odometer"]) if not vrow.empty else 0.0
@@ -1740,8 +1822,7 @@ def driver_portal(d, user):
                     min_value=0.0, step=1.0, format="%.0f",
                     value=float(cur_odo), key=f"stodo_{r.row_id}")
 
-                if st.button("▶️  START TRIP NOW", type="primary",
-                             use_container_width=True, key=f"start_{r.row_id}"):
+                if slide_action(f"start_{r.row_id}", "Slide to start trip", "start", "START TRIP"):
                     if not is_valid_coord(start_coords[0] if start_coords else 0,
                                           start_coords[1] if start_coords else 0):
                         st.error("❌ Cannot start: no valid START location. "
