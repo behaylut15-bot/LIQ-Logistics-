@@ -299,6 +299,7 @@ EXTRA_CSS = """
 .st-key-gps_widget iframe { border-radius: 10px; }
 .map-shell { border-radius: 16px; overflow: hidden; border: 1px solid rgba(212,175,55,.35); box-shadow: 0 10px 30px rgba(0,0,0,.5); animation: fadeIn .4s ease-out; }
 [data-testid="stCustomComponentV1"] iframe, iframe[title*="st_folium"] { border-radius: 14px; }
+html, body, .stApp { color-scheme: dark !important; }
 section[data-testid="stSidebar"] { backdrop-filter: blur(10px); }
 section[data-testid="stSidebar"] div[role="radiogroup"] label { width: 100%; }
 [data-testid="stDataFrame"] { box-shadow: 0 8px 22px rgba(0,0,0,.35); }
