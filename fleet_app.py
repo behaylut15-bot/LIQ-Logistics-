@@ -659,6 +659,18 @@ def _pin_icon(emoji, bg, pulse=False):
              f'border:3px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,.55)">{ring}{emoji}</div>')
 
 
+def _add_base_layers(m):
+    """Key-free basemaps. OpenStreetMap is the default; dark/satellite are optional layers."""
+    folium.TileLayer("OpenStreetMap", name="Street", control=True).add_to(m)
+    folium.TileLayer(
+        tiles="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+        attr="&copy; OpenStreetMap contributors &copy; CARTO", name="Dark",
+        subdomains="abcd", max_zoom=19, show=False, control=True).add_to(m)
+    folium.TileLayer(
+        tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        attr="Esri", name="Satellite", show=False, control=True).add_to(m)
+
+
 def fleet_map(key, start=None, dest=None, current=None, waypoints_df=None,
               pick_key=None, height=340, label="🗺️ View Map", default_on=False):
     """ONE map per trip, shown only when the person flips the 'View Map' toggle.
@@ -689,11 +701,7 @@ def fleet_map(key, start=None, dest=None, current=None, waypoints_df=None,
 
     m = folium.Map(location=list(center), zoom_start=14, tiles=None,
                    control_scale=True, zoom_control=True)
-    folium.TileLayer("CartoDB dark_matter", name="Dark", control=True).add_to(m)
-    folium.TileLayer("OpenStreetMap", name="Street", control=True).add_to(m)
-    folium.TileLayer(
-        tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-        attr="Esri", name="Satellite", control=True).add_to(m)
+    _add_base_layers(m)
     m.get_root().header.add_child(folium.Element(
         "<style>@keyframes mp{0%{transform:scale(.6);opacity:.9}100%{transform:scale(1.9);opacity:0}}"
         ".leaflet-container{background:#0C0F16;font-family:'Plus Jakarta Sans',sans-serif}</style>"))
@@ -1421,7 +1429,9 @@ def live_fleet_map(d, height=380):
     if not pts:
         st.info("No live positions yet.")
         return
-    m = folium.Map(location=list(pts[0]), zoom_start=12, tiles="CartoDB dark_matter", control_scale=True)
+    m = folium.Map(location=list(pts[0]), zoom_start=12, tiles="OpenStreetMap", control_scale=True)
+    folium.TileLayer(tiles="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", attr="&copy; OpenStreetMap contributors &copy; CARTO", name="Dark", subdomains="abcd", show=False).add_to(m)
+    folium.LayerControl(collapsed=True).add_to(m)
     m.get_root().header.add_child(folium.Element(
         "<style>@keyframes mp{0%{transform:scale(.6);opacity:.9}100%{transform:scale(1.9);opacity:0}}</style>"))
     for pos, r in marks:
