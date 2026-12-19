@@ -10,6 +10,8 @@ Fixes:
   * Exact KM via: Odometer delta -> Google Directions/OSRM road km -> Haversine
 """
 import base64
+import hashlib
+import hmac
 import datetime as dt
 import importlib
 import io
@@ -1359,6 +1361,84 @@ def vehicle_health(v, odo, fuel_df, maint_df, today):
     return max(0, min(100, score)), reasons
 
 
+
+def trip_summary_card(sm):
+    st.markdown(f"""
+    <div class="delivery-card-active" style="text-align:center;border-color:rgba(16,185,129,.8)">
+      <div style="font-size:46px;animation:floatY 2s ease-in-out infinite">✅</div>
+      <div style="font-size:11px;letter-spacing:2px;color:{SAGE_HEX};font-weight:800;margin:6px 0">TRIP COMPLETED</div>
+      <div style="font-size:19px;font-weight:700;color:{IVORY_HEX}">{sm['route']}</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:16px">
+        <div class="erp-kpi good"><div class="erp-kpi-label">Distance</div><div class="erp-kpi-value">{sm['km']:.1f} km</div></div>
+        <div class="erp-kpi info"><div class="erp-kpi-label">Duration</div><div class="erp-kpi-value">{sm['dur']}</div></div>
+        <div class="erp-kpi"><div class="erp-kpi-label">Avg speed</div><div class="erp-kpi-value">{sm['spd']}</div></div>
+      </div>
+      <div style="color:{STONE_HEX};font-size:11.5px;margin-top:10px">Source: {sm['src']}</div>
+    </div>""", unsafe_allow_html=True)
+    if st.button("Done", key="sum_done", use_container_width=True):
+        st.session_state.pop("_trip_summary", None)
+        st.rerun()
+
+
+def stuck_trips(d, minutes=15):
+    """In-progress trips with no waypoint (or no start) for `minutes`."""
+    out = []
+    now = pd.Timestamp.now()
+    for r in get_in_progress(d["Trips"]).itertuples():
+        wp = get_waypoints_for_trip(d, r.row_id)
+        last = None
+        if not wp.empty and pd.notna(wp["Timestamp"].iloc[-1]):
+            last = wp["Timestamp"].iloc[-1]
+        elif pd.notna(r.Start_Time):
+            last = r.Start_Time
+        if last is not None and (now - last).total_seconds() / 60 > minutes:
+            out.append((r, int((now - last).total_seconds() // 60)))
+    return out
+
+
+def live_fleet_map(d, height=380):
+    """All active trucks on ONE map, behind one toggle."""
+    if not HAS_FOLIUM:
+        return
+    act = get_in_progress(d["Trips"])
+    if not st.toggle(f"🗺️ Live Fleet Map ({len(act)} active)", key="vm_fleet_live"):
+        return
+    pts, marks = [], []
+    for r in act.itertuples():
+        wp = get_waypoints_for_trip(d, r.row_id)
+        pos = None
+        if not wp.empty:
+            try:
+                pos = (float(wp["Lat"].iloc[-1]), float(wp["Lng"].iloc[-1]))
+            except Exception:
+                pos = None
+        if not (pos and is_valid_coord(*pos)):
+            sl, sg = getattr(r, "Start_Lat", 0.0) or 0.0, getattr(r, "Start_Lng", 0.0) or 0.0
+            pos = (sl, sg) if is_valid_coord(sl, sg) else None
+        if pos:
+            pts.append(pos)
+            marks.append((pos, r))
+    if not pts:
+        st.info("No live positions yet.")
+        return
+    m = folium.Map(location=list(pts[0]), zoom_start=12, tiles="CartoDB dark_matter", control_scale=True)
+    m.get_root().header.add_child(folium.Element(
+        "<style>@keyframes mp{0%{transform:scale(.6);opacity:.9}100%{transform:scale(1.9);opacity:0}}</style>"))
+    for pos, r in marks:
+        folium.Marker(pos, tooltip=f"{r.Plate} · {r.Driver} → {r.To}",
+                      icon=_pin_icon("🚚", "#38BDF8", pulse=True)).add_to(m)
+    if len(pts) > 1:
+        m.fit_bounds(pts, padding=(40, 40), max_zoom=15)
+    else:
+        m.location = list(pts[0]); m.options["zoom"] = 14
+    st.markdown('<div class="map-shell">', unsafe_allow_html=True)
+    try:
+        st_folium(m, use_container_width=True, height=height, key="fm_fleet_live", returned_objects=[])
+    except Exception:
+        pass
+    st.markdown('</div>', unsafe_allow_html=True)
+
+
 def alerts(d, soon=30):
     today = pd.Timestamp(dt.date.today())
     rows = []
@@ -1372,6 +1452,11 @@ def alerts(d, soon=30):
             add("HIGH", who, item, f"Expired {-days}d ago ({eth_fmt(date)})")
         elif days <= soon:
             add("MEDIUM", who, item, f"Expires in {days}d ({eth_fmt(date)})")
+    try:
+        for r, mins in stuck_trips(d):
+            add("HIGH", r.Plate, "No GPS update", f"{r.Driver}: trip silent for {mins} min")
+    except Exception:
+        pass
     for r in d["Vehicles"].itertuples():
         if r.Status.lower() == "inactive":
             continue
@@ -1507,6 +1592,106 @@ def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df,
 # ---------------------------------------------------------------------------
 # Auth
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Security: hashed PINs + login lockout
+# ---------------------------------------------------------------------------
+def hash_pin(pin):
+    salt = os.urandom(8).hex()
+    dig = hashlib.pbkdf2_hmac("sha256", str(pin).encode(), salt.encode(), 120_000).hex()
+    return f"pbkdf2${salt}${dig}"
+
+
+def verify_pin(stored, pin):
+    stored = str(stored or "")
+    if stored.startswith("pbkdf2$"):
+        try:
+            _, salt, dig = stored.split("$")
+            test = hashlib.pbkdf2_hmac("sha256", str(pin).encode(), salt.encode(), 120_000).hex()
+            return hmac.compare_digest(test, dig)
+        except Exception:
+            return False
+    return hmac.compare_digest(stored, str(pin))  # legacy plain PIN (auto-upgraded on login)
+
+
+@st.cache_resource
+def _login_attempts():
+    return {}
+
+
+MAX_TRIES, LOCK_SECONDS = 5, 300
+
+
+def lock_remaining(username):
+    rec = _login_attempts().get(username.lower(), (0, 0.0))
+    return max(0, int(rec[1] - time.time()))
+
+
+def register_fail(username):
+    a = _login_attempts()
+    n, _ = a.get(username.lower(), (0, 0.0))
+    n += 1
+    a[username.lower()] = (0, time.time() + LOCK_SECONDS) if n >= MAX_TRIES else (n, 0.0)
+
+
+def clear_fails(username):
+    _login_attempts().pop(username.lower(), None)
+
+
+# ---------------------------------------------------------------------------
+# Auto GPS tracker (tiny bidirectional component, no extra package needed)
+# ---------------------------------------------------------------------------
+_GEO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_fleet_geo")
+_GEO_HTML = """<!doctype html><html><body style="margin:0"><script>
+function send(t,o){window.parent.postMessage(Object.assign({isStreamlitMessage:true,type:t},o),"*")}
+let every=30000,last=0,watching=false;
+function push(p){const now=Date.now();if(now-last<every)return;last=now;
+ send("streamlit:setComponentValue",{dataType:"json",value:{lat:p.coords.latitude,lng:p.coords.longitude,
+ acc:p.coords.accuracy,speed:p.coords.speed,ts:now}})}
+function err(e){send("streamlit:setComponentValue",{dataType:"json",value:{error:e.message||"denied",ts:Date.now()}})}
+function start(){if(watching||!navigator.geolocation)return;watching=true;
+ navigator.geolocation.watchPosition(push,err,{enableHighAccuracy:true,maximumAge:5000,timeout:20000})}
+window.addEventListener("message",ev=>{if(ev.data&&ev.data.type==="streamlit:render"){
+ const a=ev.data.args||{};if(a.interval)every=a.interval*1000;start();send("streamlit:setFrameHeight",{height:1})}});
+send("streamlit:componentReady",{apiVersion:1});
+</script></body></html>"""
+try:
+    os.makedirs(_GEO_DIR, exist_ok=True)
+    with open(os.path.join(_GEO_DIR, "index.html"), "w", encoding="utf-8") as _f:
+        _f.write(_GEO_HTML)
+    _geo_component = components.declare_component("fleet_geo_tracker", path=_GEO_DIR)
+except Exception:
+    _geo_component = None
+
+
+def geo_tracker(interval=30, key="auto_geo"):
+    if _geo_component is None:
+        return None
+    try:
+        v = _geo_component(interval=interval, key=key, default=None)
+    except Exception:
+        return None
+    if v and v.get("lat") is not None and is_valid_coord(v["lat"], v["lng"]):
+        return v
+    return None
+
+
+def auto_save_waypoint(d, trip_id, tr, min_move_m=25, max_gap_s=90):
+    """Save a waypoint if the truck moved enough or enough time passed."""
+    k = f"_wp_last_{trip_id}"
+    last = st.session_state.get(k)
+    if last and last[2] == tr["ts"]:
+        return
+    if last:
+        moved = haversine_km(last[0], last[1], tr["lat"], tr["lng"]) * 1000
+        if moved < min_move_m and (tr["ts"] - last[2]) / 1000 < max_gap_s:
+            return
+    spd = tr.get("speed")
+    save_waypoint(d, trip_id, tr["lat"], tr["lng"], accuracy_m=tr.get("acc"),
+                  notes="Auto" + (f" {spd*3.6:.0f} km/h" if spd else ""))
+    st.session_state[k] = (tr["lat"], tr["lng"], tr["ts"])
+
+
 def gate(d):
     if st.session_state.get("_user"):
         return True
@@ -1540,7 +1725,7 @@ def gate(d):
                         st.error("Passwords do not match.")
                     else:
                         write_row("Drivers", [name, "", "", "", "Active", "",
-                                              username.strip(), pw, "Manager"])
+                                              username.strip(), hash_pin(pw), "Manager"])
                         flash(f"Account created for {name}.")
             return False
         with st.form("login"):
@@ -1548,12 +1733,21 @@ def gate(d):
             pw = st.text_input("PIN / Password", type="password", placeholder="Enter PIN")
             if st.form_submit_button("Sign In", type="primary", use_container_width=True):
                 u = drv[drv["Username"].str.lower() == username.strip().lower()]
-                if u.empty:
-                    st.error("User not found.")
-                elif str(u.iloc[0]["PIN"]) != str(pw):
-                    st.error("Wrong PIN or password.")
+                wait = lock_remaining(username.strip()) if username.strip() else 0
+                if wait:
+                    st.error(f"🔒 Too many attempts. Try again in {wait // 60 + 1} min.")
+                elif u.empty or not verify_pin(u.iloc[0]["PIN"], pw):
+                    if username.strip():
+                        register_fail(username.strip())
+                    st.error("Wrong username or PIN.")
                 else:
                     row = u.iloc[0]
+                    clear_fails(username.strip())
+                    if not str(row["PIN"]).startswith("pbkdf2$"):
+                        try:
+                            update_cells("Drivers", int(row["row_id"]), {"PIN": hash_pin(pw)})
+                        except Exception:
+                            pass
                     st.session_state["_user"] = {
                         "username": row["Username"],
                         "name": row["Driver_Name"],
@@ -1607,6 +1801,11 @@ def driver_portal(d, user):
                         st.session_state["_last_gps"] = (la, ln, gps_acc)
             except Exception:
                 pass
+    _active = not get_in_progress(trips, my_name).empty
+    tracker = geo_tracker(interval=20 if _active else 60)
+    if tracker:
+        gps_lat, gps_lng, gps_acc = tracker["lat"], tracker["lng"], tracker.get("acc")
+        st.session_state["_last_gps"] = (gps_lat, gps_lng, gps_acc)
     saved_gps = st.session_state.get("_last_gps")
     if saved_gps and not is_valid_coord(gps_lat, gps_lng):
         gps_lat, gps_lng, gps_acc = saved_gps
@@ -1614,6 +1813,14 @@ def driver_portal(d, user):
 
     in_progress = get_in_progress(trips, my_name)
     ready = get_ready_to_start(trips, my_name)
+    if tracker and not in_progress.empty:
+        for _r in in_progress.itertuples():
+            try:
+                auto_save_waypoint(d, int(_r.row_id), tracker)
+            except Exception:
+                pass
+    if tracker and not in_progress.empty:
+        st.caption("🛰️ Auto-tracking is ON — your route is saved while the trip runs.")
 
     tab_active, tab_request, tab_fuel, tab_history = st.tabs(
         ["🚚 Active / Start", "➕ Request", "⛽ Fuel", "📋 History"])
@@ -1622,6 +1829,8 @@ def driver_portal(d, user):
     # TAB 1: ACTIVE / START
     # ======================================================================
     with tab_active:
+        if st.session_state.get("_trip_summary"):
+            trip_summary_card(st.session_state["_trip_summary"])
 
         # --- A. IN PROGRESS ---
         if not in_progress.empty:
@@ -1757,6 +1966,17 @@ def driver_portal(d, user):
                         if end_odo > cur_odo and not vrow.empty:
                             update_cells("Vehicles", int(vrow.iloc[0]["row_id"]),
                                          {"Odometer": end_odo})
+                        try:
+                            _mins = max(1, int((pd.Timestamp(end_time) - pd.Timestamp(r.Start_Time)).total_seconds() // 60))
+                        except Exception:
+                            _mins = 0
+                        st.session_state["_trip_summary"] = {
+                            "route": f"{r.From or 'Showroom'} → {r.To or 'Customer'}",
+                            "km": float(final_dist),
+                            "dur": f"{_mins // 60}h {_mins % 60:02d}m" if _mins else "–",
+                            "spd": f"{final_dist / (_mins / 60):.0f} km/h" if _mins else "–",
+                            "src": dist_source,
+                        }
                         flash(f"✅ Delivery Registered! Exact KM: {final_dist:.1f} ({dist_source})")
 
                 st.divider()
@@ -2106,6 +2326,8 @@ def page_dashboard(d, start, end):
                     if current:
                         road_km, src = exact_road_distance((s_lat, s_lng), current)
                         st.caption(f"📏 Current road distance: **{road_km:.1f} km** ({src})")
+
+    live_fleet_map(d)
 
     if HAS_PX:
         erp_section("Analytics")
@@ -2740,7 +2962,7 @@ def page_drivers(d):
                 st.error("Username already exists.")
             else:
                 write_row("Drivers", [name, phone, lic, exp, status, plate,
-                                       username, pin, role])
+                                       username, hash_pin(pin), role])
                 flash(f"Added {role}: {name}")
     erp_section("All Users")
     if drv.empty:
