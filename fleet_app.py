@@ -299,6 +299,19 @@ EXTRA_CSS = """
 .st-key-gps_widget iframe { border-radius: 10px; }
 .map-shell { border-radius: 16px; overflow: hidden; border: 1px solid rgba(212,175,55,.35); box-shadow: 0 10px 30px rgba(0,0,0,.5); animation: fadeIn .4s ease-out; }
 [data-testid="stCustomComponentV1"] iframe, iframe[title*="st_folium"] { border-radius: 14px; }
+[data-testid="stWidgetLabel"] p, [data-testid="stWidgetLabel"] label, .stApp label p { color: #CBD5E1 !important; font-weight: 600; }
+div[data-baseweb="input"], div[data-baseweb="base-input"], div[data-baseweb="textarea"], div[data-baseweb="select"] > div { background: #181B21 !important; border-color: #262A33 !important; }
+div[data-baseweb="input"] input, div[data-baseweb="base-input"] input, div[data-baseweb="textarea"] textarea, div[data-baseweb="select"] input, [data-testid="stNumberInput"] input { background: transparent !important; color: #F8FAFC !important; -webkit-text-fill-color: #F8FAFC !important; caret-color: #D4AF37; }
+input:disabled, textarea:disabled { -webkit-text-fill-color: #9CA3AF !important; opacity: .85 !important; }
+input::placeholder, textarea::placeholder { color: #6B7280 !important; -webkit-text-fill-color: #6B7280 !important; }
+div[data-baseweb="input"] svg, div[data-baseweb="select"] svg { fill: #9CA3AF !important; color: #9CA3AF !important; }
+div[data-baseweb="popover"] > div, ul[role="listbox"], div[data-baseweb="menu"] { background: #181B21 !important; color: #F8FAFC !important; border: 1px solid #262A33; }
+li[role="option"]:hover { background: rgba(212,175,55,.15) !important; }
+button[kind="primary"], button[kind="primaryFormSubmit"], [data-testid="stBaseButton-primary"], [data-testid="stBaseButton-primaryFormSubmit"] { background: linear-gradient(135deg, #D4AF37 0%, #B89024 100%) !important; color: #090A0C !important; border: none !important; font-weight: 800 !important; box-shadow: 0 6px 20px rgba(212,175,55,.28); }
+button[kind="primary"] p, button[kind="primaryFormSubmit"] p, [data-testid="stBaseButton-primary"] p, [data-testid="stBaseButton-primaryFormSubmit"] p { color: #090A0C !important; font-weight: 800 !important; }
+[data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"] { background: #181B21 !important; border: 1px solid #262A33 !important; color: #F8FAFC !important; }
+[data-testid="stCaptionContainer"], .stCaption { color: #9CA3AF !important; }
+[data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li { color: #E5E7EB; }
 html, body, .stApp { color-scheme: dark !important; }
 section[data-testid="stSidebar"] { backdrop-filter: blur(10px); }
 section[data-testid="stSidebar"] div[role="radiogroup"] label { width: 100%; }
