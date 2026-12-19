@@ -1280,8 +1280,9 @@ def get_waypoints_for_trip(d, trip_id):
     return mine
 
 
-def save_waypoint(d, trip_id, lat, lng, accuracy_m=None, notes=""):
-    now_str = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+def save_waypoint(d, trip_id, lat, lng, accuracy_m=None, notes="", ts_ms=None):
+    when = dt.datetime.fromtimestamp(ts_ms / 1000) if ts_ms else dt.datetime.now()
+    now_str = when.strftime("%Y-%m-%d %H:%M:%S")
     try:
         write_row("Trip_Waypoints", [
             str(int(float(trip_id))), now_str,
@@ -1760,17 +1761,35 @@ def clear_fails(username):
 # Auto GPS tracker (tiny bidirectional component, no extra package needed)
 # ---------------------------------------------------------------------------
 _GEO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_fleet_geo")
-_GEO_HTML = """<!doctype html><html><body style="margin:0"><script>
+_GEO_HTML = """<!doctype html><html><body style="margin:0;font-family:system-ui,sans-serif">
+<div id="pill" style="display:inline-block;margin:2px 0;padding:5px 12px;border-radius:99px;font-size:12px;font-weight:700;border:1px solid #444;color:#9CA3AF;background:#111317">📡 Starting…</div>
+<script>
+const KEY="fleet_geo_queue_v1";
 function send(t,o){window.parent.postMessage(Object.assign({isStreamlitMessage:true,type:t},o),"*")}
-let every=30000,last=0,watching=false;
-function push(p){const now=Date.now();if(now-last<every)return;last=now;
- send("streamlit:setComponentValue",{dataType:"json",value:{lat:p.coords.latitude,lng:p.coords.longitude,
- acc:p.coords.accuracy,speed:p.coords.speed,ts:now}})}
-function err(e){send("streamlit:setComponentValue",{dataType:"json",value:{error:e.message||"denied",ts:Date.now()}})}
+let q=[];try{q=JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){}
+let every=30000,last=0,watching=false,lastPos=null,denied=false;
+const pill=document.getElementById("pill");
+function save(){try{localStorage.setItem(KEY,JSON.stringify(q.slice(-3000)))}catch(e){}}
+function ui(){const on=navigator.onLine;let c,t;
+ if(denied){c="#EF4444";t="📍 Location blocked - allow it in browser settings"}
+ else if(!on){c="#F59E0B";t="🟠 Offline - "+q.length+" points saved on phone"}
+ else if(q.length>1){c="#38BDF8";t="🔄 Syncing "+q.length+" saved points…"}
+ else{c="#10B981";t="🟢 Online - tracking"}
+ pill.style.color=c;pill.style.borderColor=c;pill.textContent=t}
+function flush(){if(!lastPos&&!q.length)return;const top=q.length?q[q.length-1]:lastPos;
+ send("streamlit:setComponentValue",{dataType:"json",value:{lat:top.lat,lng:top.lng,acc:top.acc,speed:top.speed,ts:top.ts,batch:q.slice(-500),bid:Date.now()}})}
+function onPos(p){denied=false;const now=Date.now();
+ lastPos={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy,speed:p.coords.speed,ts:now};
+ if(now-last<every){ui();return}last=now;q.push(lastPos);save();ui();if(navigator.onLine)flush()}
+function onErr(e){denied=(e.code===1);ui()}
 function start(){if(watching||!navigator.geolocation)return;watching=true;
- navigator.geolocation.watchPosition(push,err,{enableHighAccuracy:true,maximumAge:5000,timeout:20000})}
+ navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:5000,timeout:20000})}
+window.addEventListener("online",()=>{ui();flush()});window.addEventListener("offline",ui);
+setInterval(()=>{ui();if(q.length&&navigator.onLine)flush()},15000);
 window.addEventListener("message",ev=>{if(ev.data&&ev.data.type==="streamlit:render"){
- const a=ev.data.args||{};if(a.interval)every=a.interval*1000;start();send("streamlit:setFrameHeight",{height:1})}});
+ const a=ev.data.args||{};if(a.interval)every=a.interval*1000;
+ if(a.ack){q=q.filter(x=>x.ts>a.ack);save()}
+ start();ui();send("streamlit:setFrameHeight",{height:34})}});
 send("streamlit:componentReady",{apiVersion:1});
 </script></body></html>"""
 try:
@@ -1786,7 +1805,7 @@ def geo_tracker(interval=30, key="auto_geo"):
     if _geo_component is None:
         return None
     try:
-        v = _geo_component(interval=interval, key=key, default=None)
+        v = _geo_component(interval=interval, ack=st.session_state.get("_geo_ack", 0), key=key, default=None)
     except Exception:
         return None
     if v and v.get("lat") is not None and is_valid_coord(v["lat"], v["lng"]):
@@ -1794,130 +1813,29 @@ def geo_tracker(interval=30, key="auto_geo"):
     return None
 
 
-def auto_save_waypoint(d, trip_id, tr, min_move_m=25, max_gap_s=90):
-    """Save a waypoint if the truck moved enough or enough time passed."""
+def auto_save_waypoint(d, trip_id, tr, start_ms=0, min_move_m=25, max_gap_s=90):
+    """Save queued GPS points (even ones recorded while offline) with their ORIGINAL times."""
+    pts = sorted(tr.get("batch") or [{"lat": tr["lat"], "lng": tr["lng"], "acc": tr.get("acc"),
+                                       "speed": tr.get("speed"), "ts": tr["ts"]}], key=lambda x: x["ts"])
     k = f"_wp_last_{trip_id}"
     last = st.session_state.get(k)
-    if last and last[2] == tr["ts"]:
-        return
+    for pt in pts:
+        if not is_valid_coord(pt.get("lat"), pt.get("lng")) or pt["ts"] < start_ms:
+            continue
+        if last and pt["ts"] <= last[2]:
+            continue
+        if last:
+            moved = haversine_km(last[0], last[1], pt["lat"], pt["lng"]) * 1000
+            if moved < min_move_m and (pt["ts"] - last[2]) / 1000 < max_gap_s:
+                continue
+        spd = pt.get("speed")
+        late = (time.time() * 1000 - pt["ts"]) > 120_000
+        save_waypoint(d, trip_id, pt["lat"], pt["lng"], accuracy_m=pt.get("acc"),
+                      notes="Auto" + (" (synced late)" if late else "") + (f" {spd*3.6:.0f} km/h" if spd else ""),
+                      ts_ms=pt["ts"])
+        last = (pt["lat"], pt["lng"], pt["ts"])
     if last:
-        moved = haversine_km(last[0], last[1], tr["lat"], tr["lng"]) * 1000
-        if moved < min_move_m and (tr["ts"] - last[2]) / 1000 < max_gap_s:
-            return
-    spd = tr.get("speed")
-    save_waypoint(d, trip_id, tr["lat"], tr["lng"], accuracy_m=tr.get("acc"),
-                  notes="Auto" + (f" {spd*3.6:.0f} km/h" if spd else ""))
-    st.session_state[k] = (tr["lat"], tr["lng"], tr["ts"])
-
-
-
-# ---------------------------------------------------------------------------
-# Customer tracking link (no login, per-trip signed token)
-# ---------------------------------------------------------------------------
-@st.cache_resource
-def _track_secret():
-    try:
-        sec = st.secrets.get("TRACK_SECRET")
-        if sec:
-            return str(sec).encode()
-    except Exception:
-        pass
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".track_secret")
-    try:
-        if os.path.exists(path):
-            return open(path, "rb").read()
-        k = os.urandom(32).hex().encode()
-        open(path, "wb").write(k)
-        return k
-    except Exception:
-        return b"change-me-set-TRACK_SECRET"
-
-
-def make_track_token(row_id):
-    sig = hmac.new(_track_secret(), f"trip:{int(row_id)}".encode(), "sha256").hexdigest()[:16]
-    return f"{int(row_id)}.{sig}"
-
-
-def parse_track_token(tok):
-    try:
-        rid, sig = str(tok).split(".")
-        good = hmac.new(_track_secret(), f"trip:{int(rid)}".encode(), "sha256").hexdigest()[:16]
-        return int(rid) if hmac.compare_digest(sig, good) else None
-    except Exception:
-        return None
-
-
-def tracking_link_ui(r):
-    base = st.session_state.get("_app_url") or ""
-    try:
-        base = base or str(st.secrets.get("APP_URL", ""))
-    except Exception:
-        pass
-    with st.expander("🔗 Customer tracking link"):
-        base = st.text_input("Your app address (once)", value=base, key=f"appurl_{r.row_id}",
-                             placeholder="https://yourapp.streamlit.app").strip().rstrip("/")
-        st.session_state["_app_url"] = base
-        url = f"{base}/?track={make_track_token(r.row_id)}" if base else f"?track={make_track_token(r.row_id)}"
-        st.code(url, language=None)
-        msg = urllib.parse.quote(f"Track your delivery live: {url}")
-        ph = re.sub(r"\D", "", str(getattr(r, "Customer_Phone", "") or ""))
-        st.link_button("📲 Send on WhatsApp", f"https://wa.me/{ph}?text={msg}" if ph else f"https://wa.me/?text={msg}",
-                       use_container_width=True)
-
-
-def customer_tracking_page(d, rid):
-    st.markdown(f"""
-    <div class="brand-header" style="justify-content:center">
-      <div class="brand-left"><div style="font-size:30px">🚚</div>
-      <div><div class="brand-title">YOUR <span class="accent">DELIVERY</span></div>
-      <div class="brand-sub">Live tracking</div></div></div></div>""", unsafe_allow_html=True)
-
-    @st.fragment(run_every=20)
-    def live():
-        data = load_all()
-        t = data["Trips"]
-        row = t[t["row_id"] == rid] if not t.empty else t
-        if row.empty:
-            st.error("Tracking link not found.")
-            return
-        r = next(row.itertuples())
-        status = str(r.Status or "").lower()
-        first = (str(r.Driver or "").split() or ["Your driver"])[0]
-        dest = (float(r.To_Lat), float(r.To_Lng)) if is_valid_coord(getattr(r, "To_Lat", 0) or 0, getattr(r, "To_Lng", 0) or 0) else None
-        if status == "completed":
-            st.success("✅ Delivered. Thank you!")
-            return
-        if status != "in progress":
-            st.info("📋 Your delivery is scheduled. Tracking starts when the driver leaves.")
-            return
-        wp = get_waypoints_for_trip(data, rid)
-        pos = None
-        if not wp.empty:
-            try:
-                pos = (float(wp["Lat"].iloc[-1]), float(wp["Lng"].iloc[-1]))
-            except Exception:
-                pos = None
-        if not (pos and is_valid_coord(*pos)):
-            sl, sg = getattr(r, "Start_Lat", 0) or 0, getattr(r, "Start_Lng", 0) or 0
-            pos = (sl, sg) if is_valid_coord(sl, sg) else None
-        eta = ""
-        if pos and dest:
-            km, _ = exact_road_distance(pos, dest)
-            mins = max(1, int(km / 30 * 60))
-            eta = f"{km:.1f} km away · about {mins} min"
-        st.markdown(f"""
-        <div class="delivery-card-active">
-          <div class="radar-wrap"><div class="radar-ring"></div><div class="radar-ring delay"></div><div class="truck-icon">🚚</div></div>
-          <div style="font-size:11px;letter-spacing:2px;color:{SAGE_HEX};font-weight:700"><span class="live-dot"></span>ON THE WAY</div>
-          <div style="font-size:21px;font-weight:700;color:{IVORY_HEX};margin:6px 0">{first} is bringing your order</div>
-          <div style="color:{STONE_HEX};font-size:13px">📦 {r.Cargo or 'Your order'}</div>
-          <div style="color:{IVORY_HEX};font-size:15px;font-weight:700;margin-top:8px">{eta or 'Locating the truck…'}</div>
-        </div>""", unsafe_allow_html=True)
-        if pos and HAS_FOLIUM:
-            fleet_map(f"cust_{rid}", start=None, dest=dest, current=pos, height=360,
-                      label="🗺️ Show map", default_on=True)
-        st.caption("Updates automatically every 20 seconds.")
-    live()
+        st.session_state[k] = last
 
 
 def gate(d):
@@ -2041,14 +1959,20 @@ def driver_portal(d, user):
 
     in_progress = get_in_progress(trips, my_name)
     ready = get_ready_to_start(trips, my_name)
+    if tracker:
+        if not in_progress.empty:
+            for _r in in_progress.itertuples():
+                try:
+                    _st = int(pd.Timestamp(_r.Start_Time).timestamp() * 1000) if pd.notna(_r.Start_Time) else 0
+                    auto_save_waypoint(d, int(_r.row_id), tracker, start_ms=_st)
+                except Exception:
+                    pass
+        # acknowledge: phone may now delete these points from its offline queue
+        _b = tracker.get("batch") or []
+        st.session_state["_geo_ack"] = max([x.get("ts", 0) for x in _b] + [tracker.get("ts", 0),
+                                          st.session_state.get("_geo_ack", 0)])
     if tracker and not in_progress.empty:
-        for _r in in_progress.itertuples():
-            try:
-                auto_save_waypoint(d, int(_r.row_id), tracker)
-            except Exception:
-                pass
-    if tracker and not in_progress.empty:
-        st.caption("🛰️ Auto-tracking is ON — your route is saved while the trip runs.")
+        st.caption("🛰️ Auto-tracking is ON — if signal drops, points are kept on your phone and uploaded automatically.")
 
     tab_active, tab_request, tab_fuel, tab_history = st.tabs(
         ["🚚 Active / Start", "➕ Request", "⛽ Fuel", "📋 History"])
@@ -2309,14 +2233,17 @@ def driver_portal(d, user):
         if not plates:
             st.warning("Ask your manager to add vehicles first.")
         else:
+            st.markdown("##### 📍 Step 1 — Where to go?")
             place_picker("mob_to")
+            st.markdown("##### 📝 Step 2 — Task details")
             with st.form("mob_req", clear_on_submit=True):
                 plate = st.selectbox("Vehicle", plates,
                                      index=plates.index(my_plate) if my_plate in plates else 0)
                 task_type = st.selectbox("Type of task", TASK_TYPES)
                 date = eth_date_input("Date", key="mob_req_date")
                 to = place_value("mob_to")
-                st.markdown(f"📍 **Destination:** {to or '—'}")
+                st.text_input("To (chosen above ☝️)", value=to or "", disabled=True,
+                              key=f"to_show_mob_{to}", placeholder="Type the destination in Step 1 above")
                 cargo = st.text_input("What to deliver? *", placeholder="e.g. 3-seater sofa")
                 cust_name = st.text_input("Customer name")
                 cust_phone = st.text_input("Customer phone")
@@ -2620,7 +2547,9 @@ def page_deliveries(d):
     with tab_create:
         erp_section("📋 Create Delivery Task",
                     "Assign directly — driver's START button appears immediately")
-        place_picker("mgr_to", "To * (place, address or lat,lng)")
+        st.markdown("##### 📍 Step 1 — Destination")
+        place_picker("mgr_to", "To * (type place, address or lat,lng)")
+        st.markdown("##### 📝 Step 2 — Task details")
         with st.form("create_task", clear_on_submit=True):
             c1, c2 = st.columns(2)
             with c1:
@@ -2633,7 +2562,8 @@ def page_deliveries(d):
             c5, c6 = st.columns(2)
             frm = c5.text_input("From", value="Showroom")
             to = place_value("mgr_to")
-            c6.markdown(f"📍 **To:** {to or '—'}")
+            c6.text_input("To (chosen above ☝️)", value=to or "", disabled=True,
+                          key=f"to_show_mgr_{to}", placeholder="Type the destination in Step 1 above")
             c7, c8 = st.columns(2)
             cargo = c7.text_input("Cargo / Task *", placeholder="e.g. SOFA")
             cust_name = c8.text_input("Customer name")
