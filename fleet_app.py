@@ -10,6 +10,7 @@ Fixes:
   * Exact KM via: Odometer delta -> Google Directions/OSRM road km -> Haversine
 """
 import base64
+import difflib
 import hashlib
 import hmac
 import datetime as dt
@@ -298,6 +299,14 @@ EXTRA_CSS = """
 .st-key-gps_widget iframe { border-radius: 10px; }
 .map-shell { border-radius: 16px; overflow: hidden; border: 1px solid rgba(212,175,55,.35); box-shadow: 0 10px 30px rgba(0,0,0,.5); animation: fadeIn .4s ease-out; }
 [data-testid="stCustomComponentV1"] iframe, iframe[title*="st_folium"] { border-radius: 14px; }
+section[data-testid="stSidebar"] { backdrop-filter: blur(10px); }
+section[data-testid="stSidebar"] div[role="radiogroup"] label { width: 100%; }
+[data-testid="stDataFrame"] { box-shadow: 0 8px 22px rgba(0,0,0,.35); }
+.stApp h3::after { content:""; display:block; width:54px; height:3px; margin-top:6px; border-radius:3px; background: linear-gradient(90deg,#D4AF37,transparent); }
+button[kind="secondary"] { background: #181B21 !important; border: 1px solid #262A33 !important; color: #F8FAFC !important; }
+button[kind="secondary"]:hover { border-color: #D4AF37 !important; color: #D4AF37 !important; }
+html { scroll-behavior: smooth; }
+#MainMenu { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: .001s !important; animation-iteration-count: 1 !important; transition: none !important; } }
 </style>
 """
@@ -580,6 +589,62 @@ def _osrm_road_km(lat1, lng1, lat2, lng2):
     return None
 
 
+# ---------------------------------------------------------------------------
+# Addis Ababa place finder (offline, fuzzy) - approximate area centres
+# ---------------------------------------------------------------------------
+ADDIS_BBOX = (38.60, 8.85, 38.95, 9.15)  # left, bottom, right, top
+ADDIS_PLACES = {
+    "Megenagna": (9.0197, 38.8013), "Bole": (8.9893, 38.7897), "Bole Medhanialem": (8.9960, 38.7880),
+    "Bole Bulbula": (8.9650, 38.7850), "Piassa": (9.0357, 38.7500), "Mercato": (9.0300, 38.7400),
+    "Kazanchis": (9.0189, 38.7667), "CMC": (9.0292, 38.8420), "Summit": (9.0143, 38.8654),
+    "Ayat": (9.0231, 38.8744), "Gerji": (9.0083, 38.8130), "Sarbet": (8.9906, 38.7289),
+    "Lebu": (8.9565, 38.7198), "Saris": (8.9540, 38.7620), "Kality": (8.9330, 38.7800),
+    "Gotera": (8.9885, 38.7640), "Lideta": (9.0080, 38.7300), "Autobus Tera": (9.0200, 38.7330),
+    "Arat Kilo": (9.0346, 38.7612), "Sidist Kilo": (9.0405, 38.7627), "Shiro Meda": (9.0600, 38.7570),
+    "Entoto": (9.0800, 38.7600), "Gullele": (9.0600, 38.7200), "Kolfe": (9.0150, 38.7000),
+    "Ayer Tena": (8.9970, 38.7040), "Jemo": (8.9500, 38.7050), "Mexico": (9.0114, 38.7448),
+    "Stadium": (9.0120, 38.7580), "Meskel Square": (9.0107, 38.7613), "Lafto": (8.9750, 38.7400),
+    "Gofa": (8.9680, 38.7260), "Jackros": (9.0010, 38.8230), "Haya Hulet": (9.0070, 38.7900),
+    "Tor Hailoch": (8.9980, 38.7140), "Torhailoch": (8.9980, 38.7140), "Wollo Sefer": (8.9990, 38.7800),
+    "Bella": (8.9930, 38.7500), "4 Kilo": (9.0330, 38.7610), "6 Kilo": (9.0420, 38.7610),
+    "Tulu Dimtu": (8.9400, 38.8500), "Koye Feche": (8.9500, 38.9000), "Lemi Kura": (9.0000, 38.8800),
+    "Yeka": (9.0500, 38.8000), "Shola": (9.0450, 38.7950), "Gurd Shola": (9.0160, 38.8000),
+    "Bisrate Gabriel": (8.9930, 38.7650), "Goro": (8.9750, 38.8100), "Akaki": (8.8900, 38.7900),
+    "Sebeta": (8.9100, 38.6200), "Burayu": (9.0800, 38.6700), "Legetafo": (9.0900, 38.8900),
+    "Showroom": DEFAULT_SHOWROOM_COORDS,
+}
+_ALIASES = {"megenaga": "Megenagna", "mgenagna": "Megenagna", "megnagna": "Megenagna",
+            "megenania": "Megenagna", "merkato": "Mercato", "pasa": "Piassa", "piasa": "Piassa",
+            "kasanchis": "Kazanchis", "kazanchiss": "Kazanchis", "bolle": "Bole",
+            "autobus": "Autobus Tera", "ayertena": "Ayer Tena", "lafto": "Lafto"}
+
+
+def _norm(x):
+    x = re.sub(r"[^a-z0-9 ]", "", str(x).lower()).strip()
+    return re.sub(r"(.)\1+", r"\1", x)  # collapse double letters
+
+
+_NORM_MAP = {_norm(k): k for k in ADDIS_PLACES}
+_NORM_MAP.update({_norm(k): v for k, v in _ALIASES.items()})
+
+
+def place_suggestions(q, n=5):
+    q = _norm(q)
+    if len(q) < 2:
+        return []
+    out = []
+    for k, v in _NORM_MAP.items():
+        if k.startswith(q) or q in k:
+            out.append(v)
+    for m in difflib.get_close_matches(q, list(_NORM_MAP), n=n, cutoff=0.6):
+        out.append(_NORM_MAP[m])
+    seen, res = set(), []
+    for v in out:
+        if v not in seen:
+            seen.add(v); res.append(v)
+    return res[:n]
+
+
 @st.cache_data(ttl=86400, show_spinner=False)
 def geocode_text(text):
     """Free geocoding via Nominatim (OpenStreetMap). Returns (lat,lng) or None."""
@@ -591,9 +656,15 @@ def geocode_text(text):
     parsed = parse_coords_from_text(q)
     if parsed:
         return parsed
+    base = q.split(",")[0].strip()
+    hit = place_suggestions(base, 1)
+    if hit and (_norm(hit[0]) == _norm(base) or difflib.SequenceMatcher(None, _norm(hit[0]), _norm(base)).ratio() >= 0.8):
+        return ADDIS_PLACES[hit[0]]
     try:
+        l, b, r_, t_ = ADDIS_BBOX
         url = ("https://nominatim.openstreetmap.org/search?"
-               + urllib.parse.urlencode({"q": q + ", Ethiopia", "format": "json", "limit": 1}))
+               + urllib.parse.urlencode({"q": q + ", Addis Ababa", "format": "json", "limit": 1,
+                                         "viewbox": f"{l},{t_},{r_},{b}", "bounded": 1}))
         req = urllib.request.Request(url, headers={"User-Agent": "FleetCommand/6.3"})
         with urllib.request.urlopen(req, timeout=6) as resp:
             arr = json.loads(resp.read().decode("utf-8"))
@@ -1368,6 +1439,43 @@ def vehicle_health(v, odo, fuel_df, maint_df, today):
             reasons.append(f"{len(p_an)} fuel anomaly flag(s)")
     return max(0, min(100, score)), reasons
 
+
+
+
+def _pp_set(k, v):
+    st.session_state[k] = v
+
+
+def _pp_key(name):
+    return f"pp_{name}_{st.session_state.get('_ppn_' + name, 0)}"
+
+
+def place_value(name):
+    return str(st.session_state.get(_pp_key(name), "")).strip()
+
+
+def place_reset(name):
+    st.session_state["_ppn_" + name] = st.session_state.get("_ppn_" + name, 0) + 1
+
+
+def place_picker(name, label="Where to go? *", placeholder="Type a place: Megenagna, Bole, Piassa…"):
+    """Text box + smart Addis Ababa suggestions (fixes spelling like 'megenaga' -> Megenagna)."""
+    k = _pp_key(name)
+    st.text_input(label, key=k, placeholder=placeholder)
+    q = str(st.session_state.get(k, "")).strip()
+    if q and not parse_coords_from_text(q):
+        sug = place_suggestions(q)
+        exact = [x for x in sug if _norm(x) == _norm(q)]
+        if sug and not (exact and q == exact[0]):
+            st.caption("📍 Did you mean:")
+            cols = st.columns(min(len(sug), 4))
+            for i, name_ in enumerate(sug[:4]):
+                cols[i].button(name_, key=f"{k}_s{i}", on_click=_pp_set, args=(k, name_),
+                               use_container_width=True)
+        elif exact:
+            la, ln = ADDIS_PLACES[exact[0]]
+            st.caption(f"✅ **{exact[0]}** found · {la:.4f}, {ln:.4f}")
+    return q
 
 
 def trip_summary_card(sm):
@@ -2201,12 +2309,14 @@ def driver_portal(d, user):
         if not plates:
             st.warning("Ask your manager to add vehicles first.")
         else:
+            place_picker("mob_to")
             with st.form("mob_req", clear_on_submit=True):
                 plate = st.selectbox("Vehicle", plates,
                                      index=plates.index(my_plate) if my_plate in plates else 0)
                 task_type = st.selectbox("Type of task", TASK_TYPES)
                 date = eth_date_input("Date", key="mob_req_date")
-                to = st.text_input("Where to go? *", placeholder="Exact address or lat,lng")
+                to = place_value("mob_to")
+                st.markdown(f"📍 **Destination:** {to or '—'}")
                 cargo = st.text_input("What to deliver? *", placeholder="e.g. 3-seater sofa")
                 cust_name = st.text_input("Customer name")
                 cust_phone = st.text_input("Customer phone")
@@ -2228,6 +2338,7 @@ def driver_portal(d, user):
                         ])
                         notify("Manager", "New Driver Request",
                                f"{my_name}: {cargo} → {to}", "info")
+                        place_reset("mob_to")
                         flash(f"Request sent: {to}")
 
         my_all = (trips[trips["Driver"].str.lower() == my_name.lower()]
@@ -2509,6 +2620,7 @@ def page_deliveries(d):
     with tab_create:
         erp_section("📋 Create Delivery Task",
                     "Assign directly — driver's START button appears immediately")
+        place_picker("mgr_to", "To * (place, address or lat,lng)")
         with st.form("create_task", clear_on_submit=True):
             c1, c2 = st.columns(2)
             with c1:
@@ -2520,8 +2632,8 @@ def page_deliveries(d):
             task_type = c4.selectbox("Task Type", TASK_TYPES)
             c5, c6 = st.columns(2)
             frm = c5.text_input("From", value="Showroom")
-            to = c6.text_input("To * (address or lat,lng)",
-                               placeholder="Bole, Addis Ababa or 9.01,38.76")
+            to = place_value("mgr_to")
+            c6.markdown(f"📍 **To:** {to or '—'}")
             c7, c8 = st.columns(2)
             cargo = c7.text_input("Cargo / Task *", placeholder="e.g. SOFA")
             cust_name = c8.text_input("Customer name")
@@ -2546,6 +2658,7 @@ def page_deliveries(d):
                     ])
                     notify(driver, "New Delivery Task",
                            f"{task_type}: {frm} → {to} — {cargo}", "info")
+                    place_reset("mgr_to")
                     flash(f"✅ Task assigned to {driver}")
 
     with tab_pending:
@@ -3122,6 +3235,46 @@ def page_reports(d, start, end, period_label):
                          if not eff.empty else float("nan")),
         })
     rep = pd.DataFrame(rows)
+    rep["Cost/Km"] = (rep["Fuel ETB"] + rep["Maintenance ETB"]) / rep["Km"].where(rep["Km"] > 0)
+    _done = (t[t["Status"].str.lower() == "completed"] if not t.empty else t)
+    _req = len(t) if not t.empty else 0
+    tot_cost = rep["Fuel ETB"].sum() + rep["Maintenance ETB"].sum()
+    erp_section("Summary", period_label)
+    erp_kpi_html([
+        ("Deliveries done", f"{len(_done)}", f"of {_req} tasks · {(len(_done)/_req*100 if _req else 0):.0f}% completed", "good"),
+        ("Total distance", f"{rep['Km'].sum():,.0f} km", "completed trips", "info"),
+        ("Fuel spend", etb(rep["Fuel ETB"].sum()), f"{f['Liters'].sum():,.0f} L" if not f.empty else "", "warn"),
+        ("Maintenance", etb(rep["Maintenance ETB"].sum()), f"{len(m)} jobs" if not m.empty else "", "warn"),
+        ("Cost per km", etb(tot_cost / rep["Km"].sum()) if rep["Km"].sum() > 0 else "–", "fuel + maintenance", ""),
+        ("Revenue", etb(_done["Revenue"].sum()) if not _done.empty else etb(0), "completed deliveries", "good"),
+    ])
+    if HAS_PX:
+        def _style(fig):
+            fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                              margin=dict(l=10, r=10, t=40, b=10), height=300,
+                              font=dict(family="Plus Jakarta Sans"))
+            return fig
+        g1, g2 = st.columns(2)
+        with g1:
+            cost_df = rep.melt(id_vars="Plate", value_vars=["Fuel ETB", "Maintenance ETB"], var_name="Type", value_name="ETB")
+            st.plotly_chart(_style(px.bar(cost_df, x="Plate", y="ETB", color="Type", barmode="stack",
+                            title="Cost by vehicle", color_discrete_sequence=[CASHMERE_HEX, BLUE_HEX])),
+                            use_container_width=True)
+        with g2:
+            st.plotly_chart(_style(px.bar(rep, x="Plate", y="Km", title="Distance by vehicle",
+                            color_discrete_sequence=[SAGE_HEX])), use_container_width=True)
+        g3, g4 = st.columns(2)
+        with g3:
+            if not f.empty:
+                daily = f.groupby(f["Date"].dt.date)["Total"].sum().reset_index()
+                st.plotly_chart(_style(px.area(daily, x="Date", y="Total", title="Fuel spend over time",
+                                color_discrete_sequence=[CASHMERE_HEX])), use_container_width=True)
+        with g4:
+            if not _done.empty and "To" in _done.columns:
+                top = _done["To"].astype(str).str.split(",").str[0].str.strip().value_counts().head(8).reset_index()
+                top.columns = ["Area", "Deliveries"]
+                st.plotly_chart(_style(px.bar(top, x="Deliveries", y="Area", orientation="h",
+                                title="Top delivery areas", color_discrete_sequence=[BLUE_HEX])), use_container_width=True)
     erp_section("Vehicle Activity")
     st.dataframe(rep, hide_index=True, use_container_width=True)
 
