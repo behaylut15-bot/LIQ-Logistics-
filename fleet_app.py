@@ -80,6 +80,48 @@ except Exception:
     streamlit_geolocation = None
     HAS_GEOLOC = False
 
+# ---- Force DARK everywhere (no light mode) ----
+try:
+    st._config.set_option("theme.base", "dark")
+    st._config.set_option("theme.primaryColor", "#D4AF37")
+    st._config.set_option("theme.backgroundColor", "#090A0C")
+    st._config.set_option("theme.secondaryBackgroundColor", "#111317")
+    st._config.set_option("theme.textColor", "#F8FAFC")
+except Exception:
+    pass
+try:
+    _cfg_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".streamlit")
+    _cfg = os.path.join(_cfg_dir, "config.toml")
+    if not os.path.exists(_cfg):
+        os.makedirs(_cfg_dir, exist_ok=True)
+        with open(_cfg, "w", encoding="utf-8") as _f:
+            _f.write('[theme]\nbase = "dark"\nprimaryColor = "#D4AF37"\nbackgroundColor = "#090A0C"\n'
+                     'secondaryBackgroundColor = "#111317"\ntextColor = "#F8FAFC"\n')
+except Exception:
+    pass
+if HAS_PX:
+    try:
+        import plotly.io as pio
+        pio.templates["plotly_dark"].layout.update(
+            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+            font=dict(color="#E5E7EB"), legend=dict(font=dict(color="#E5E7EB")))
+        pio.templates.default = "plotly_dark"
+        _orig_plotly_chart = st.plotly_chart
+
+        def _dark_plotly_chart(fig, *a, **k):
+            k.setdefault("theme", None)
+            try:
+                fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
+                                  plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#E5E7EB"))
+                fig.update_xaxes(gridcolor="#262A33", zerolinecolor="#262A33")
+                fig.update_yaxes(gridcolor="#262A33", zerolinecolor="#262A33")
+            except Exception:
+                pass
+            return _orig_plotly_chart(fig, *a, **k)
+        st.plotly_chart = _dark_plotly_chart
+    except Exception:
+        pass
+
 st.set_page_config(
     page_title="Fleet Command | Exact Tracking",
     page_icon="🚚",
@@ -327,6 +369,21 @@ label[data-baseweb="checkbox"]:has(input:checked) > span:first-child { backgroun
 [data-testid="stAlert"] *, [data-testid="stAlertContainer"] * { color: #E5E7EB !important; }
 [data-testid="stExpander"] summary, [data-testid="stExpander"] summary * { color: #E5E7EB !important; }
 [data-testid="stTable"], [data-testid="stDataFrame"] { color-scheme: dark; }
+[data-testid="stLinkButton"] a, a[data-testid="stBaseLinkButton-secondary"], .stLinkButton > a { background: #181B21 !important; color: #F8FAFC !important; border: 1px solid #262A33 !important; }
+[data-testid="stLinkButton"] a *, a[data-testid="stBaseLinkButton-secondary"] *, .stLinkButton > a * { color: #F8FAFC !important; }
+[data-testid="stLinkButton"] a:hover, a[data-testid="stBaseLinkButton-secondary"]:hover { border-color: #D4AF37 !important; color: #D4AF37 !important; }
+a[data-testid="stBaseLinkButton-primary"] { background: linear-gradient(135deg,#D4AF37,#B89024) !important; border: none !important; }
+a[data-testid="stBaseLinkButton-primary"], a[data-testid="stBaseLinkButton-primary"] * { color: #090A0C !important; font-weight: 800 !important; }
+[data-testid="stToggle"] label[data-baseweb="checkbox"] > div:first-child { background: #374151 !important; }
+[data-testid="stToggle"] label[data-baseweb="checkbox"]:has(input:checked) > div:first-child { background: #D4AF37 !important; }
+[data-testid="stToggle"] label p { color: #F8FAFC !important; }
+[data-testid="stRadio"] label[data-baseweb="radio"] > div:first-child,
+div[data-baseweb="radio"] > div:first-child,
+label[data-baseweb="radio"] > span:first-child { background-color: #181B21 !important; border: 2px solid #6B7280 !important; border-radius: 50% !important; }
+[data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) > div:first-child,
+label[data-baseweb="radio"]:has(input:checked) > span:first-child { background-color: #D4AF37 !important; border-color: #D4AF37 !important; }
+[data-testid="stPlotlyChart"] text { fill: #E5E7EB !important; }
+[data-testid="stPlotlyChart"] .gtitle, [data-testid="stPlotlyChart"] .legendtext { fill: #E5E7EB !important; }
 html, body, .stApp { color-scheme: dark !important; }
 section[data-testid="stSidebar"] { backdrop-filter: blur(10px); }
 section[data-testid="stSidebar"] div[role="radiogroup"] label { width: 100%; }
