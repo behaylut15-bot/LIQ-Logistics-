@@ -2153,10 +2153,7 @@ def driver_portal(d, user):
                     est_road, _ = exact_road_distance((s_lat, s_lng), end_coords_est)
                 default_end_odo = (start_km + est_road) if (start_km > 0 and est_road > 0) else \
                                   ((cur_odo + est_road) if (cur_odo > 0 and est_road > 0) else cur_odo)
-                end_odo = st.number_input(
-                    "End Odometer (km) — auto-filled",
-                    min_value=0.0, step=1.0, format="%.0f",
-                    value=float(default_end_odo), key=f"endodo_{r.row_id}")
+                end_odo = 0.0  # drivers no longer type odometer; distance comes from GPS
 
                 if slide_action(f"end_{r.row_id}", "Slide to end trip", "end", "END TRIP"):
                     lat_use, lng_use = None, None
@@ -2181,6 +2178,20 @@ def driver_portal(d, user):
                         if is_valid_coord(s_lat, s_lng):
                             road_km, src_used = exact_road_distance((s_lat, s_lng),
                                                                     (lat_use, lng_use))
+                        # Driven path from GPS waypoints (works for round trips too)
+                        try:
+                            _pts = [(s_lat, s_lng)] if is_valid_coord(s_lat, s_lng) else []
+                            _w = get_waypoints_for_trip(d, r.row_id)
+                            if not _w.empty:
+                                _pts += [(float(a), float(b)) for a, b in zip(_w["Lat"], _w["Lng"])
+                                         if is_valid_coord(a, b)]
+                            _pts.append((lat_use, lng_use))
+                            trail_km = sum(haversine_km(a[0], a[1], b[0], b[1])
+                                           for a, b in zip(_pts, _pts[1:])) * 1.1
+                            if trail_km > road_km and len(_pts) > 2:
+                                road_km, src_used = round(trail_km, 1), "GPS trail (driven path)"
+                        except Exception:
+                            pass
                         odo_delta = 0.0
                         if end_odo > 0 and start_km > 0 and end_odo > start_km:
                             odo_delta = end_odo - start_km
@@ -2275,10 +2286,7 @@ def driver_portal(d, user):
 
                 vrow = veh[veh["Plate"] == r.Plate]
                 cur_odo = float(vrow.iloc[0]["Odometer"]) if not vrow.empty else 0.0
-                start_odo = st.number_input(
-                    "Start Odometer (km) — auto-filled",
-                    min_value=0.0, step=1.0, format="%.0f",
-                    value=float(cur_odo), key=f"stodo_{r.row_id}")
+                start_odo = 0.0  # odometer is entered only in Fuel log
 
                 if slide_action(f"start_{r.row_id}", "Slide to start trip", "start", "START TRIP"):
                     if not is_valid_coord(start_coords[0] if start_coords else 0,
