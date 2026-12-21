@@ -816,6 +816,64 @@ def place_suggestions(q, n=5):
     return res[:n]
 
 
+# ---- Your own places: optional places.csv (name,lat,lng) next to this file ----
+try:
+    _pf = os.path.join(_APP_DIR, "places.csv")
+    if os.path.exists(_pf):
+        for _r in pd.read_csv(_pf).dropna(subset=["name", "lat", "lng"]).itertuples():
+            ADDIS_PLACES[str(_r.name).strip()] = (float(_r.lat), float(_r.lng))
+except Exception as _e:
+    st.warning(f"places.csv could not be read: {_e}")
+
+
+def _get_json(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "FleetCommand/8.0"})
+    with urllib.request.urlopen(req, timeout=6) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+@st.cache_data(ttl=86400, max_entries=500, show_spinner="Searching the map...")
+def _search_online(q):
+    l, b, r_, t_ = ADDIS_BBOX
+    out = {}
+    data = _get_json("https://photon.komoot.io/api/?" + urllib.parse.urlencode(
+        {"q": q, "limit": 8, "bbox": f"{l},{b},{r_},{t_}"}))
+    for f in data.get("features", []):
+        p = f.get("properties", {})
+        name = p.get("name") or p.get("street")
+        if not name:
+            continue
+        area = p.get("district") or p.get("locality") or p.get("street") or p.get("city")
+        label = f"{name}, {area}" if area and area != name else name
+        lng, lat = f["geometry"]["coordinates"][:2]
+        out.setdefault(label, (lat, lng))
+    if not out:
+        arr = _get_json("https://nominatim.openstreetmap.org/search?" + urllib.parse.urlencode(
+            {"q": q, "format": "json", "limit": 8, "bounded": 1,
+             "viewbox": f"{l},{t_},{r_},{b}"}))
+        for a in arr:
+            label = ", ".join(a["display_name"].split(", ")[:2])
+            out.setdefault(label, (float(a["lat"]), float(a["lon"])))
+    return out
+
+
+def search_places(q):
+    """{label: (lat, lng)} from OpenStreetMap; empty if offline or nothing found."""
+    try:
+        return _search_online(q.strip())
+    except Exception:  # errors are not cached, so the next try searches again
+        return {}
+
+
+def picked_coords(text):
+    return st.session_state.get("_picked", {}).get(str(text).strip())
+
+
+def _pick_online(k, label, coords):
+    st.session_state.setdefault("_picked", {})[label] = coords
+    st.session_state[k] = label
+
+
 @st.cache_data(ttl=86400, show_spinner=False)
 def geocode_text(text):
     """Free geocoding via Nominatim (OpenStreetMap). Returns (lat,lng) or None."""
@@ -843,7 +901,7 @@ def geocode_text(text):
             return (float(arr[0]["lat"]), float(arr[0]["lon"]))
     except Exception:
         pass
-    return None
+    return next(iter(search_places(q).values()), None)
 
 
 def exact_road_distance(origin, destination):
@@ -1630,23 +1688,33 @@ def place_reset(name):
     st.session_state["_ppn_" + name] = st.session_state.get("_ppn_" + name, 0) + 1
 
 
-def place_picker(name, label="Where to go? *", placeholder="Type a place: Megenagna, Bole, Piassa…"):
+def place_picker(name, label="Where to go? *", placeholder="Village, building or landmark, then press Enter"):
     """Text box + smart Addis Ababa suggestions (fixes spelling like 'megenaga' -> Megenagna)."""
     k = _pp_key(name)
     st.text_input(label, key=k, placeholder=placeholder)
     q = str(st.session_state.get(k, "")).strip()
-    if q and not parse_coords_from_text(q):
-        sug = place_suggestions(q)
-        exact = [x for x in sug if _norm(x) == _norm(q)]
-        if sug and not (exact and q == exact[0]):
-            st.caption("📍 Did you mean:")
-            cols = st.columns(min(len(sug), 4))
-            for i, name_ in enumerate(sug[:4]):
-                cols[i].button(name_, key=f"{k}_s{i}", on_click=_pp_set, args=(k, name_),
-                               use_container_width=True)
-        elif exact:
+    if q and picked_coords(q):
+        la, ln = picked_coords(q)
+        st.caption(f"✅ **{q}** selected · {la:.4f}, {ln:.4f}")
+        st.link_button("Check on Google Maps", gmaps_place_url(la, ln) if "gmaps_place_url" in globals()
+                       else f"https://www.google.com/maps/search/?api=1&query={la},{ln}")
+    elif q and not parse_coords_from_text(q):
+        exact = [x for x in ADDIS_PLACES if _norm(x) == _norm(q)]
+        if exact:
             la, ln = ADDIS_PLACES[exact[0]]
             st.caption(f"✅ **{exact[0]}** found · {la:.4f}, {ln:.4f}")
+        elif len(q) >= 3:
+            found = {x: ADDIS_PLACES[x] for x in place_suggestions(q, 4)}
+            found.update(search_places(q))
+            if found:
+                st.caption("📍 Tap the correct place:")
+                cols = st.columns(2)
+                for i, (label, xy) in enumerate(list(found.items())[:10]):
+                    cols[i % 2].button(label, key=f"{k}_s{i}", on_click=_pick_online,
+                                       args=(k, label, xy), use_container_width=True)
+            else:
+                st.warning("Not found. Try another spelling, a nearby landmark, "
+                           "or paste a Google Maps link.")
     return q
 
 
@@ -1794,94 +1862,147 @@ def alerts(d, soon=30):
 # ---------------------------------------------------------------------------
 def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df,
               driver_df, trip_df=None):
-    buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=landscape(A4),
-                            leftMargin=14 * mm, rightMargin=14 * mm,
-                            topMargin=14 * mm, bottomMargin=14 * mm)
-    styles = getSampleStyleSheet()
-    logo = []
-    if LOGO_PATH:
-        from reportlab.platypus import Image
-        img = Image(LOGO_PATH, width=40 * mm, height=18 * mm, kind="proportional")
-        img.hAlign = "CENTER"
-        logo = [img]
-    story = logo + [
-        Paragraph("<b>FLEET COMMAND</b>", styles["Title"]),
-        Paragraph(f"<i>{title}</i>", styles["Heading3"]),
-        Paragraph(
-            f"Period: {period_label} &nbsp;·&nbsp; "
-            f"Generated: {eth_today_str()} ({dt.date.today():%Y-%m-%d})",
-            styles["Normal"]),
-        Spacer(1, 6 * mm),
-    ]
-    kt = Table([[k for k, _ in kpis], [str(v) for _, v in kpis]], hAlign="LEFT")
-    kt.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#090A0C")),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#D4AF37")),
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, 0), 8),
-        ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#F6F5F0")),
-        ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 1), (-1, 1), 10),
-        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#D4AF37")),
-        ("TOPPADDING", (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-    ]))
-    story.extend([kt, Spacer(1, 7 * mm)])
+    from xml.sax.saxutils import escape
+    from reportlab.platypus import CondPageBreak, KeepTogether
+    from reportlab.graphics.shapes import Drawing, Rect, String
 
-    def add_table(heading, df, cols):
-        story.append(Paragraph(f"<b>{heading}</b>", styles["Heading3"]))
+    dark, gold, pale = (colors.HexColor(c) for c in ("#090A0C", "#D4AF37", "#F6F5F0"))
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), title=title,
+                            leftMargin=14 * mm, rightMargin=14 * mm,
+                            topMargin=28 * mm, bottomMargin=16 * mm)
+    width, height = landscape(A4)
+    styles = getSampleStyleSheet()
+    cell = styles["Normal"].clone("cell", fontSize=7.5, leading=9)
+    head = cell.clone("head", fontName="Helvetica-Bold")
+
+    def page(c, d):
+        c.saveState()
+        c.setFillColor(dark)
+        c.rect(0, height - 22 * mm, width, 22 * mm, fill=1, stroke=0)
+        x = 14 * mm
+        if LOGO_PATH:
+            c.setFillColor(colors.white)
+            c.rect(x, height - 19 * mm, 34 * mm, 16 * mm, fill=1, stroke=0)
+            c.drawImage(LOGO_PATH, x + mm, height - 18 * mm, 32 * mm, 14 * mm,
+                        preserveAspectRatio=True, mask="auto")
+            x += 40 * mm
+        c.setFillColor(gold)
+        c.setFont("Helvetica-Bold", 16)
+        c.drawString(x, height - 11 * mm, "FLEET COMMAND")
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica", 9)
+        c.drawString(x, height - 17 * mm, title)
+        c.drawRightString(width - 14 * mm, height - 11 * mm, f"Period: {period_label}")
+        c.drawRightString(width - 14 * mm, height - 17 * mm,
+                          f"Generated: {eth_today_str()} ({dt.date.today():%Y-%m-%d})")
+        c.setFillColor(colors.grey)
+        c.setFont("Helvetica", 8)
+        c.drawString(14 * mm, 8 * mm, "Confidential: internal use only")
+        c.drawRightString(width - 14 * mm, 8 * mm, f"Page {d.page}")
+        c.restoreState()
+
+    def fmt(v, col):
+        if isinstance(v, (pd.Timestamp, dt.date, dt.datetime)):
+            return "" if pd.isna(v) else v.strftime("%Y-%m-%d")
+        if pd.api.types.is_number(v):
+            if pd.isna(v):
+                return "-"
+            return f"{v:,.2f}" if "km/L" in col or col == "KmPerL" else f"{v:,.0f}"
+        return "" if v is None else str(v)
+
+    def styled(rows, widths, total=False):
+        t = Table(rows, colWidths=widths, repeatRows=1, hAlign="LEFT")
+        st_ = [("BACKGROUND", (0, 0), (-1, 0), gold),
+               ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, pale]),
+               ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#D0CECA")),
+               ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]
+        if total:
+            st_.append(("LINEABOVE", (0, -1), (-1, -1), 1.5, dark))
+        t.setStyle(TableStyle(st_))
+        return t
+
+    story = []
+    full = width - 28 * mm
+
+    def add_table(heading, df, cols, totals=()):
+        story.append(CondPageBreak(40 * mm))  # no heading alone at page bottom
+        story.append(Paragraph(heading, styles["Heading2"]))
         if df is None or df.empty:
-            story.extend([Paragraph("No records.", styles["Normal"]),
-                          Spacer(1, 4 * mm)])
+            story.append(Paragraph("No records.", styles["Normal"]))
             return
-        rows = [cols]
+        cols = [c for c in cols if c in df.columns]
+        rows = [[Paragraph(escape(c), head) for c in cols]]
         for _, r in df[cols].iterrows():
-            vals = []
-            for c in cols:
-                v = r[c]
-                if isinstance(v, (pd.Timestamp, dt.date, dt.datetime)):
-                    vals.append("" if pd.isna(v) else v.strftime("%Y-%m-%d"))
-                elif isinstance(v, float):
-                    vals.append("–" if pd.isna(v) else
-                                (f"{v:,.2f}" if "km/L" in c else f"{v:,.0f}"))
-                else:
-                    vals.append(str(v)[:45])
-            rows.append(vals)
-        t = Table(rows, repeatRows=1, hAlign="LEFT")
-        t.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4AF37")),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#090A0C")),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTSIZE", (0, 0), (-1, -1), 7.5),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1),
-             [colors.white, colors.HexColor("#F6F5F0")]),
-            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#D0CECA")),
-            ("TOPPADDING", (0, 0), (-1, -1), 3.5),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
-        ]))
-        story.extend([t, Spacer(1, 6 * mm)])
+            rows.append([Paragraph(escape(fmt(r[c], c)), cell) for c in cols])
+        if totals:
+            rows.append([Paragraph(
+                fmt(pd.to_numeric(df[c], errors="coerce").sum(), c) if c in totals
+                else ("TOTAL" if i == 0 else ""), head) for i, c in enumerate(cols)])
+        story.extend([styled(rows, [full / len(cols)] * len(cols), bool(totals)),
+                      Spacer(1, 5 * mm)])
+
+    def bar_chart(heading, df, label, value):
+        if df is None or df.empty or value not in df.columns:
+            return
+        data = df[[label, value]].copy()
+        data[value] = pd.to_numeric(data[value], errors="coerce").fillna(0)
+        data = data[data[value] > 0].nlargest(10, value)
+        if data.empty:
+            return
+        h = 6 * mm
+        d = Drawing(full, h * len(data))
+        top = data[value].max()
+        for i, (name, v) in enumerate(data.itertuples(index=False)):
+            y = h * (len(data) - 1 - i)
+            w = (full - 75 * mm) * v / top
+            d.add(String(0, y + 4, str(name)[:28], fontSize=8))
+            d.add(Rect(50 * mm, y + 2, w, h - 5, fillColor=gold, strokeColor=None))
+            d.add(String(50 * mm + w + 4, y + 4, f"{v:,.0f}", fontSize=8))
+        story.append(KeepTogether([Paragraph(heading, styles["Heading2"]), d,
+                                   Spacer(1, 5 * mm)]))
+
+    # ---- Page 1: executive summary ----
+    story.append(Paragraph("Executive Summary", styles["Heading1"]))
+    story.append(styled([[Paragraph(k, head) for k, _ in kpis],
+                         [Paragraph(escape(str(v)), styles["Heading3"]) for _, v in kpis]],
+                        [full / len(kpis)] * len(kpis)))
+    notes = []
+    if perf_df is not None and not perf_df.empty:
+        total = lambda c: pd.to_numeric(perf_df.get(c, pd.Series(dtype=float)), errors="coerce").sum()
+        km, cost = total("Km"), total("Fuel ETB") + total("Maintenance ETB")
+        if km > 0:
+            notes.append(f"Fuel and maintenance cost per km: ETB {cost / km:,.2f}")
+            best = perf_df.loc[pd.to_numeric(perf_df["Km"], errors="coerce").fillna(0).idxmax()]
+            notes.append(f"Most used vehicle: {best['Plate']} ({float(best['Km']):,.0f} km)")
+    notes.append(f"Fuel anomaly flags to review: {0 if anom_df is None else len(anom_df)}")
+    notes.append(f"Spare parts at or below minimum: {0 if low_parts_df is None else len(low_parts_df)}")
+    story.append(Spacer(1, 4 * mm))
+    story.extend(Paragraph("• " + escape(n), styles["Normal"]) for n in notes)
+    story.append(Spacer(1, 5 * mm))
+    bar_chart("Distance by Vehicle (km)", perf_df, "Plate", "Km")
+    bar_chart("Fuel Cost by Vehicle (ETB)", perf_df, "Plate", "Fuel ETB")
 
     add_table("Vehicle Activity", perf_df,
-              ["Plate", "Deliveries", "Km", "Fuel ETB", "Maintenance ETB", "Avg km/L"])
+              ["Plate", "Deliveries", "Km", "Fuel ETB", "Maintenance ETB", "Avg km/L"],
+              totals=("Deliveries", "Km", "Fuel ETB", "Maintenance ETB"))
     if driver_df is not None and not driver_df.empty:
-        add_table("Driver Activity", driver_df,
-                  ["Driver", "Deliveries", "Km", "Anomalies"])
+        add_table("Driver Activity", driver_df, ["Driver", "Deliveries", "Km", "Anomalies"],
+                  totals=("Deliveries", "Km", "Anomalies"))
     if trip_df is not None and not trip_df.empty:
         add_table("Completed Deliveries", trip_df,
-                  ["Date", "Plate", "Driver", "From", "To",
-                   "Task", "Route KM", "Distance"])
+                  ["Date", "Plate", "Driver", "From", "To", "Task", "Route KM", "Distance"])
     if anom_df is not None and not anom_df.empty:
         add_table("Fuel Anomaly Flags", anom_df,
-                  ["Date", "Plate", "Driver", "Liters", "KmPerL",
-                   "Severity", "Reason"])
+                  ["Date", "Plate", "Driver", "Liters", "KmPerL", "Severity", "Reason"])
     if low_parts_df is not None and not low_parts_df.empty:
         add_table("Low Spare Parts Stock", low_parts_df,
-                  ["Part_Code", "Part_Name", "Category", "Qty_On_Hand",
-                   "Min_Qty", "Unit"])
-    doc.build(story)
-    buf.seek(0)
+                  ["Part_Code", "Part_Name", "Category", "Qty_On_Hand", "Min_Qty", "Unit"])
+    story.append(KeepTogether([Spacer(1, 12 * mm), Paragraph(
+        "Prepared by: ____________________ &nbsp;&nbsp;&nbsp; "
+        "Approved by: ____________________ &nbsp;&nbsp;&nbsp; Date: ______________",
+        styles["Normal"])]))
+    doc.build(story, onFirstPage=page, onLaterPages=page)
     return buf.getvalue()
 
 
@@ -2816,7 +2937,7 @@ def page_deliveries(d):
                 elif not driver:
                     st.error("Pick a driver.")
                 else:
-                    geo_to = parse_coords_from_text(notes) or parse_coords_from_text(to) or geocode_text(to)
+                    geo_to = parse_coords_from_text(notes) or parse_coords_from_text(to) or picked_coords(to) or geocode_text(to)
                     to_lat = round(geo_to[0], 6) if geo_to else ""
                     to_lng = round(geo_to[1], 6) if geo_to else ""
                     write_row("Trips", [
