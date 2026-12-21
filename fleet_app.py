@@ -1386,7 +1386,7 @@ def _new_waypoints():
     return []
 
 
-@st.cache_data(ttl=300, show_spinner="Syncing with Google Sheets…")
+@st.cache_data(ttl=60, show_spinner="Syncing with Google Sheets…")
 def load_all():
     _new_waypoints().clear()
     out = {}
