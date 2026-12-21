@@ -131,6 +131,7 @@ LOGO_PATH = next((p for p in (os.path.join(_APP_DIR, n)
                   if os.path.exists(p)), None)
 
 
+@lru_cache(maxsize=4)
 def logo_html(height=44):
     """Logo as an inline <img>; falls back to the truck emoji."""
     if not LOGO_PATH:
@@ -1379,8 +1380,15 @@ def _init_sqlite():
     conn.close()
 
 
-@st.cache_data(ttl=120, show_spinner="Syncing with Google Sheets…")
+@st.cache_resource
+def _new_waypoints():
+    """GPS points saved since the last full read (shared by all users)."""
+    return []
+
+
+@st.cache_data(ttl=300, show_spinner="Syncing with Google Sheets…")
 def load_all():
+    _new_waypoints().clear()
     out = {}
     if USE_GSHEETS:
         try:
@@ -1430,7 +1438,7 @@ def load_all():
     return out
 
 
-def write_row(title, values):
+def write_row(title, values, refresh=True):
     row = [fmt_val(v) for v in values]
     if USE_GSHEETS:
         _ws(title).append_row(row, value_input_option="RAW")
@@ -1442,7 +1450,8 @@ def write_row(title, values):
         conn.execute(f'INSERT INTO "{title}" ({cols}) VALUES ({ph})', row)
         conn.commit()
         conn.close()
-    load_all.clear()
+    if refresh:
+        load_all.clear()
 
 
 def update_cells(title, row_id, changes):
@@ -1493,6 +1502,11 @@ def notify(to_user, title, message, ntype="info"):
 # ---------------------------------------------------------------------------
 def get_waypoints_for_trip(d, trip_id):
     wp = d.get("Trip_Waypoints", pd.DataFrame())
+    if _new_waypoints():
+        new = _frame([[]] + [[r[c] for c in SCHEMA["Trip_Waypoints"]]
+                              for r in list(_new_waypoints())], "Trip_Waypoints")
+        wp = pd.concat([wp, new], ignore_index=True).drop_duplicates(
+            subset=["Trip_ID", "Timestamp", "Lat", "Lng"])
     if wp.empty or "Trip_ID" not in wp.columns:
         return pd.DataFrame()
     try:
@@ -1513,12 +1527,14 @@ def save_waypoint(d, trip_id, lat, lng, accuracy_m=None, notes="", ts_ms=None):
     when = dt.datetime.fromtimestamp(ts_ms / 1000) if ts_ms else dt.datetime.now()
     now_str = when.strftime("%Y-%m-%d %H:%M:%S")
     try:
-        write_row("Trip_Waypoints", [
+        row = [
             str(int(float(trip_id))), now_str,
             round(float(lat), 6), round(float(lng), 6),
             round(float(accuracy_m), 1) if accuracy_m else "",
             "", str(notes)[:100],
-        ])
+        ]
+        write_row("Trip_Waypoints", row, refresh=False)  # don't reload every sheet per GPS point
+        _new_waypoints().append(dict(zip(SCHEMA["Trip_Waypoints"], row)))
         return True
     except Exception:
         return False
@@ -3574,12 +3590,12 @@ def page_reports(d, start, end, period_label):
     driver_df = pd.DataFrame()
     if not drv.empty and not trips.empty:
         drows = []
+        anoms = detect_fuel_anomalies(f, d["Vehicles"])
         for r in drv.itertuples():
             my_t = (t[t["Driver"].str.lower() == r.Driver_Name.lower()]
                     if not t.empty else t)
             ok_t = (my_t[my_t["Status"].str.lower() == "completed"]
                     if not my_t.empty else my_t)
-            anoms = detect_fuel_anomalies(f, d["Vehicles"])
             my_an = (anoms[anoms["Driver"].str.lower() == r.Driver_Name.lower()]
                      if not anoms.empty else pd.DataFrame())
             drows.append({
@@ -3621,11 +3637,20 @@ def page_reports(d, start, end, period_label):
             ("Maint.", etb(rep["Maintenance ETB"].sum())),
             ("Flags", len(anoms)),
         ]
-        pdf = build_pdf("Fleet Operations Report", period_label, kpis,
-                        rep, anoms, low_sp, driver_df, trip_df)
-        c2.download_button("📄 Download PDF", pdf,
-                           f"fleet_report_{dt.date.today():%Y%m%d}.pdf",
-                           "application/pdf", type="primary", use_container_width=True)
+        if c2.button("🛠️ Prepare PDF", type="primary", use_container_width=True):
+            try:
+                with st.spinner("Building PDF..."):
+                    st.session_state["_pdf"] = (period_label, build_pdf(
+                        "Fleet Operations Report", period_label, kpis,
+                        rep, anoms, low_sp, driver_df, trip_df))
+            except Exception as e:
+                st.session_state.pop("_pdf", None)
+                c2.error(f"PDF failed: {type(e).__name__}: {str(e)[:300]}")
+        ready = st.session_state.get("_pdf")
+        if ready and ready[0] == period_label:
+            c2.download_button("📄 Download PDF", ready[1],
+                               f"fleet_report_{dt.date.today():%Y%m%d}.pdf",
+                               "application/pdf", use_container_width=True)
     else:
         c2.warning("Add `reportlab` to requirements to enable PDF.")
 
