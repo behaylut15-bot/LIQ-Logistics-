@@ -122,9 +122,29 @@ if HAS_PX:
     except Exception:
         pass
 
+# ---------------------------------------------------------------------------
+# Company logo: put logo.png (or logo.jpg) in the same folder as this file
+# ---------------------------------------------------------------------------
+_APP_DIR = os.path.dirname(os.path.abspath(__file__))
+LOGO_PATH = next((p for p in (os.path.join(_APP_DIR, n)
+                  for n in ("logo.png", "logo.jpg", "logo.jpeg"))
+                  if os.path.exists(p)), None)
+
+
+def logo_html(height=44):
+    """Logo as an inline <img>; falls back to the truck emoji."""
+    if not LOGO_PATH:
+        return '<div style="font-size:32px;">🚚</div>'
+    with open(LOGO_PATH, "rb") as fh:
+        data = base64.b64encode(fh.read()).decode()
+    mime = "png" if LOGO_PATH.endswith(".png") else "jpeg"
+    return (f'<img src="data:image/{mime};base64,{data}" alt="Company logo" '
+            f'style="height:{height}px;max-width:160px;object-fit:contain;">')
+
+
 st.set_page_config(
     page_title="Fleet Command | Exact Tracking",
-    page_icon="🚚",
+    page_icon=LOGO_PATH or "🚚",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -1779,7 +1799,13 @@ def build_pdf(title, period_label, kpis, perf_df, anom_df, low_parts_df,
                             leftMargin=14 * mm, rightMargin=14 * mm,
                             topMargin=14 * mm, bottomMargin=14 * mm)
     styles = getSampleStyleSheet()
-    story = [
+    logo = []
+    if LOGO_PATH:
+        from reportlab.platypus import Image
+        img = Image(LOGO_PATH, width=40 * mm, height=18 * mm, kind="proportional")
+        img.hAlign = "CENTER"
+        logo = [img]
+    story = logo + [
         Paragraph("<b>FLEET COMMAND</b>", styles["Title"]),
         Paragraph(f"<i>{title}</i>", styles["Heading3"]),
         Paragraph(
@@ -2001,7 +2027,7 @@ def gate(d):
         st.markdown(f"""
         <div class="brand-header" style="max-width:520px;margin:30px auto;justify-content:center;">
             <div class="brand-left">
-                <div style="font-size:32px;">🚚</div>
+                {logo_html()}
                 <div>
                     <div class="brand-title">FLEET <span class="accent">COMMAND</span></div>
                     <div class="brand-sub">Exact Location & KM • Furniture Delivery</div>
@@ -3520,7 +3546,7 @@ def main():
     st.markdown(f"""
     <div class="brand-header">
         <div class="brand-left">
-            <div style="font-size:32px;">🚚</div>
+            {logo_html()}
             <div>
                 <div class="brand-title">FLEET <span class="accent">COMMAND</span></div>
                 <div class="brand-sub">Exact Location & KM • Furniture Delivery</div>
@@ -3536,6 +3562,8 @@ def main():
     """, unsafe_allow_html=True)
 
     with st.sidebar:
+        if LOGO_PATH:
+            st.image(LOGO_PATH, width=180)
         st.markdown(f'<div class="user-badge">👤 {user["name"]}'
                     f'<br><span style="font-size:10.5px;color:{STONE_HEX};">'
                     f'{user["role"].upper()} ACCESS</span></div>',
