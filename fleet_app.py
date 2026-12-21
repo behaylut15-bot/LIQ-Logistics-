@@ -384,6 +384,71 @@ label[data-baseweb="radio"] > span:first-child { background-color: #181B21 !impo
 label[data-baseweb="radio"]:has(input:checked) > span:first-child { background-color: #D4AF37 !important; border-color: #D4AF37 !important; }
 [data-testid="stPlotlyChart"] text { fill: #E5E7EB !important; }
 [data-testid="stPlotlyChart"] .gtitle, [data-testid="stPlotlyChart"] .legendtext { fill: #E5E7EB !important; }
+.stApp { background: radial-gradient(1100px 560px at 8% -8%, rgba(212,175,55,.09), transparent 60%), radial-gradient(900px 500px at 100% 0%, rgba(56,189,248,.07), transparent 55%), radial-gradient(800px 500px at 50% 120%, rgba(16,185,129,.05), transparent 60%), #090A0C !important; }
+::selection { background: rgba(212,175,55,.35); color: #fff; }
+* { scrollbar-width: thin; scrollbar-color: #3a3f4b #0c0e12; }
+::-webkit-scrollbar { width: 8px; height: 8px; } ::-webkit-scrollbar-track { background: #0c0e12; }
+::-webkit-scrollbar-thumb { background: linear-gradient(#3a3f4b,#262A33); border-radius: 8px; }
+.brand-header { box-shadow: 0 0 70px rgba(212,175,55,.10), 0 14px 40px rgba(0,0,0,.55) !important; }
+.erp-kpi { backdrop-filter: blur(10px); transition: transform .25s cubic-bezier(.2,.8,.2,1), box-shadow .25s, border-color .25s; position: relative; overflow: hidden; }
+.erp-kpi::after { content:""; position:absolute; top:-60%; left:-40%; width:60%; height:220%; transform: rotate(20deg); background: linear-gradient(90deg, transparent, rgba(255,255,255,.05), transparent); transition: left .7s; }
+.erp-kpi:hover { transform: translateY(-5px); box-shadow: 0 16px 38px rgba(0,0,0,.6), 0 0 0 1px rgba(212,175,55,.4); }
+.erp-kpi:hover::after { left: 110%; }
+.erp-kpi-value { background: linear-gradient(180deg,#FFFFFF 30%,#AEB6C4 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; letter-spacing: -.5px; }
+.stTabs [data-baseweb="tab-list"] { gap: 6px; background: #111317; padding: 5px; border-radius: 14px; border: 1px solid #262A33; overflow-x: auto; }
+.stTabs [data-baseweb="tab"] { border-radius: 10px; padding: 8px 16px; height: auto; font-weight: 700; color: #9CA3AF; transition: all .2s; }
+.stTabs [data-baseweb="tab"]:hover { color: #F8FAFC; background: rgba(255,255,255,.05); }
+.stTabs [aria-selected="true"] { background: linear-gradient(135deg,#D4AF37,#B89024) !important; box-shadow: 0 4px 14px rgba(212,175,55,.3); }
+.stTabs [aria-selected="true"], .stTabs [aria-selected="true"] p { color: #090A0C !important; font-weight: 800 !important; }
+.stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] { display: none !important; }
+div[data-baseweb="input"]:focus-within, div[data-baseweb="select"] > div:focus-within, div[data-baseweb="textarea"]:focus-within { border-color: #D4AF37 !important; box-shadow: 0 0 0 3px rgba(212,175,55,.18) !important; }
+[data-testid="stExpander"] { border: 1px solid #262A33 !important; border-radius: 14px !important; background: rgba(17,19,23,.7); overflow: hidden; transition: border-color .2s; }
+[data-testid="stExpander"]:hover { border-color: rgba(212,175,55,.45) !important; }
+[data-testid="stDataFrame"] { border-radius: 14px; overflow: hidden; border: 1px solid #262A33; }
+.delivery-card-active { backdrop-filter: blur(10px); }
+[data-testid="stSidebar"] { background: linear-gradient(180deg,#0B0D11,#090A0C) !important; border-right: 1px solid #1c2028; }
+[data-testid="stForm"] { border: 1px solid #262A33 !important; border-radius: 16px !important; background: rgba(17,19,23,.65); padding: 18px; }
+.stButton > button, .stLinkButton > a { min-height: 46px; border-radius: 12px !important; letter-spacing: .3px; }
+.stButton > button:active { transform: scale(.97); }
+h5 { color: #D4AF37 !important; font-weight: 800 !important; letter-spacing: .4px; }
+.app-hdr { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:4px; }
+.app-hi { font-size:25px; font-weight:700; color:#D4AF37; line-height:1.1; }
+.app-chip { display:inline-block; margin-left:8px; padding:5px 12px; border-radius:999px; font-size:13px; font-weight:700; color:#F8FAFC; border:1px solid rgba(212,175,55,.55); background:rgba(212,175,55,.08); box-shadow:0 0 18px rgba(212,175,55,.18); vertical-align:middle; }
+.app-icons { display:flex; gap:16px; align-items:center; }
+.app-ic { position:relative; font-size:24px; }
+.app-badge { position:absolute; top:-9px; right:-9px; min-width:20px; text-align:center; padding:1px 6px; border-radius:999px; font-size:11px; font-weight:800; color:#090A0C; background:#F59E0B; }
+.app-loc { display:flex; align-items:center; gap:8px; margin:10px 0 2px; color:#CBD5E1; font-size:14.5px; }
+.app-loc b { color:#F8FAFC; }
+.chips { display:flex; gap:16px; overflow-x:auto; padding:14px 2px 8px; scrollbar-width:none; }
+.chips::-webkit-scrollbar { display:none; }
+.chip { flex:0 0 auto; width:76px; text-align:center; animation: fadeIn .5s ease-out both; }
+.chip .ic { width:62px; height:62px; margin:0 auto 7px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:27px; background:radial-gradient(circle at 30% 25%,#2d3340,#14171d); border:1px solid #2b303a; box-shadow:0 8px 18px rgba(0,0,0,.5); transition:transform .2s; }
+.chip:hover .ic { transform:translateY(-3px) scale(1.05); border-color:#D4AF37; }
+.chip .lb { font-size:12.5px; color:#E5E7EB; font-weight:700; white-space:nowrap; }
+.chip .sb { font-size:11px; color:#9CA3AF; }
+.app-banner { position:relative; overflow:hidden; border-radius:22px; padding:20px 20px 18px; min-height:150px; margin:8px 0 6px; color:#1a1200; background:linear-gradient(135deg,#D4AF37 0%,#F59E0B 55%,#B45309 100%); box-shadow:0 14px 34px rgba(212,175,55,.25); animation: slideUp .45s ease-out; }
+.app-banner.live { background:linear-gradient(135deg,#10B981 0%,#0E9F6E 55%,#065F46 100%); color:#03150f; box-shadow:0 14px 34px rgba(16,185,129,.28); }
+.app-banner .big { position:absolute; right:-6px; bottom:-18px; font-size:118px; opacity:.22; animation: floatY 3s ease-in-out infinite; }
+.app-banner .tag { display:inline-block; font-size:11px; font-weight:800; letter-spacing:1.5px; padding:4px 10px; border-radius:999px; background:rgba(0,0,0,.28); color:#fff; }
+.app-banner .tt { font-size:23px; font-weight:800; margin:10px 0 4px; max-width:78%; line-height:1.15; }
+.app-banner .ss { font-size:13.5px; font-weight:600; opacity:.85; max-width:80%; }
+.sec-row { display:flex; justify-content:space-between; align-items:baseline; margin:20px 0 10px; }
+.sec-t { font-size:20px; font-weight:700; color:#F8FAFC; }
+.sec-a { color:#D4AF37; font-weight:700; letter-spacing:1.5px; font-size:12.5px; }
+.hcards { display:flex; gap:14px; overflow-x:auto; padding-bottom:8px; scrollbar-width:none; scroll-snap-type:x mandatory; }
+.hcards::-webkit-scrollbar { display:none; }
+.hcard { flex:0 0 74%; scroll-snap-align:start; border-radius:18px; overflow:hidden; background:#14171d; border:1px solid #262A33; box-shadow:0 10px 24px rgba(0,0,0,.45); }
+.hcard .top { position:relative; height:92px; display:flex; align-items:center; justify-content:center; font-size:46px; background:linear-gradient(135deg,#252a34,#171a21); }
+.hcard .tg { position:absolute; left:0; top:0; padding:6px 14px; font-size:12px; font-weight:800; letter-spacing:1px; color:#fff; background:linear-gradient(135deg,#F59E0B,#EA580C); border-radius:0 0 14px 0; }
+.hcard .bd { padding:12px 14px 14px; }
+.hcard .h1 { font-size:17px; font-weight:700; color:#F8FAFC; }
+.hcard .h2 { font-size:13px; color:#9CA3AF; margin-top:2px; }
+.hcard .h3 { font-size:15px; color:#D4AF37; font-weight:800; margin-top:8px; }
+.gps-modal { text-align:center; padding:26px 22px 14px; border-radius:26px; background:#23252d; border:1px solid #2f323c; box-shadow:0 20px 50px rgba(0,0,0,.6); margin:6px 0 10px; animation: slideUp .4s ease-out; }
+.gps-modal .pin { font-size:62px; filter:grayscale(.3); animation: floatY 2.4s ease-in-out infinite; }
+.gps-modal h3 { margin:10px 0 6px !important; font-size:24px !important; color:#fff !important; }
+.gps-modal h3::after { display:none !important; }
+.gps-modal p { color:#8b909c; font-size:14.5px; margin:0 0 14px; }
 html, body, .stApp { color-scheme: dark !important; }
 section[data-testid="stSidebar"] { backdrop-filter: blur(10px); }
 section[data-testid="stSidebar"] div[role="radiogroup"] label { width: 100%; }
@@ -1848,15 +1913,17 @@ def clear_fails(username):
 # ---------------------------------------------------------------------------
 _GEO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_fleet_geo")
 _GEO_HTML = """<!doctype html><html><body style="margin:0;font-family:system-ui,sans-serif">
+<button id="allow" style="display:none;width:100%;height:52px;border:none;border-radius:14px;font-weight:800;letter-spacing:2px;font-size:15px;color:#fff;background:linear-gradient(135deg,#F59E0B,#EA580C);box-shadow:0 8px 22px rgba(234,88,12,.35);cursor:pointer">ALLOW LOCATION</button>
 <div id="pill" style="display:inline-block;margin:2px 0;padding:5px 12px;border-radius:99px;font-size:12px;font-weight:700;border:1px solid #444;color:#9CA3AF;background:#111317">📡 Starting…</div>
 <script>
 const KEY="fleet_geo_queue_v1";
 function send(t,o){window.parent.postMessage(Object.assign({isStreamlitMessage:true,type:t},o),"*")}
 let q=[];try{q=JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){}
 let every=30000,last=0,watching=false,lastPos=null,denied=false;
-const pill=document.getElementById("pill");
+const pill=document.getElementById("pill"),allow=document.getElementById("allow");
+allow.onclick=()=>{navigator.geolocation.getCurrentPosition(onPos,onErr,{enableHighAccuracy:true,timeout:20000})};
 function save(){try{localStorage.setItem(KEY,JSON.stringify(q.slice(-3000)))}catch(e){}}
-function ui(){const on=navigator.onLine;let c,t;
+function ui(){const on=navigator.onLine;let c,t;const need=!lastPos&&!q.length;allow.style.display=need?"block":"none";pill.style.display=need&&!denied?"none":"inline-block";send("streamlit:setFrameHeight",{height:need?60:34});
  if(denied){c="#EF4444";t="📍 Location blocked - allow it in browser settings"}
  else if(!on){c="#F59E0B";t="🟠 Offline - "+q.length+" points saved on phone"}
  else if(q.length>1){c="#38BDF8";t="🔄 Syncing "+q.length+" saved points…"}
@@ -1994,57 +2061,111 @@ def gate(d):
 # ---------------------------------------------------------------------------
 # DRIVER PORTAL — Fixed GPS + Map Picker
 # ---------------------------------------------------------------------------
+def render_driver_home(ph, d, my_name, my_plate, lat, lng, acc, in_progress, ready):
+    veh = d["Vehicles"]
+    first = (str(my_name).split() or ["Driver"])[0].title()
+    ntasks = len(in_progress) + len(ready)
+    # location line: nearest known Addis place
+    if is_valid_coord(lat, lng):
+        near = min(ADDIS_PLACES, key=lambda k: haversine_km(lat, lng, *ADDIS_PLACES[k]) if k != "Showroom" else 9e9)
+        km = haversine_km(lat, lng, *ADDIS_PLACES[near])
+        loc = f"Near <b>{near}</b>, Addis Ababa" + (f" · ±{acc:.0f} m" if acc else "") if km < 6 else f"<b>{lat:.4f}, {lng:.4f}</b>"
+    else:
+        loc = "Location not set"
+    odo, vtype = 0, ""
+    if my_plate and my_plate in veh["Plate"].tolist():
+        vrow = veh[veh["Plate"] == my_plate].iloc[0]
+        odo = d["odo"].get(my_plate, vrow["Odometer"])
+        vtype = str(vrow.get("Type", ""))
+    chips = [("🚛", my_plate or "No truck", vtype or "Vehicle"), ("🛣️", f"{odo:,.0f}", "km odometer"),
+             ("📦", f"{len(ready)}", "ready"), ("🟢", f"{len(in_progress)}", "live"),
+             ("⛽", "Fuel", "log it"), ("📋", "History", "trips")]
+    chip_html = "".join(f'<div class="chip" style="animation-delay:{i*.05}s"><div class="ic">{e}</div>'
+                        f'<div class="lb">{t}</div><div class="sb">{sb}</div></div>' for i, (e, t, sb) in enumerate(chips))
+    if not in_progress.empty:
+        r = next(in_progress.itertuples())
+        banner = (f'<div class="app-banner live"><span class="tag">● LIVE TRIP</span>'
+                  f'<div class="tt">{r.From or "Showroom"} → {r.To or "Customer"}</div>'
+                  f'<div class="ss">{r.Cargo or "Delivery"} · slide to end when you arrive</div><div class="big">🚚</div></div>')
+    elif not ready.empty:
+        r = next(ready.itertuples())
+        banner = (f'<div class="app-banner"><span class="tag">READY TO START</span>'
+                  f'<div class="tt">{r.To or "New delivery"}</div>'
+                  f'<div class="ss">{len(ready)} task(s) waiting · slide to start</div><div class="big">📦</div></div>')
+    else:
+        banner = ('<div class="app-banner"><span class="tag">ALL CLEAR</span><div class="tt">No tasks right now</div>'
+                  '<div class="ss">Tap Request to ask for a delivery</div><div class="big">✅</div></div>')
+    cards = ""
+    for r in ready.itertuples():
+        cards += (f'<div class="hcard"><div class="top"><span class="tg">READY</span>📦</div><div class="bd">'
+                  f'<div class="h1">{r.To or "Customer"}</div><div class="h2">From {r.From or "Showroom"} · {r.Cargo or "Delivery"}</div>'
+                  f'<div class="h3">{r.Plate}</div></div></div>')
+    cards_html = (f'<div class="sec-row"><div class="sec-t">Today’s Tasks</div><div class="sec-a">{len(ready)} READY</div></div>'
+                  f'<div class="hcards">{cards}</div>') if cards else ""
+    ph.markdown(f"""
+    <div class="app-hdr">
+      <div><span class="app-hi">Hi, {first}</span><span class="app-chip">🚚 {my_plate or "Driver"}</span></div>
+      <div class="app-icons"><div class="app-ic">🔔<span class="app-badge">{ntasks}</span></div></div>
+    </div>
+    <div class="app-loc">📍 <span>{loc}</span></div>
+    <div class="chips">{chip_html}</div>
+    {banner}
+    {cards_html}
+    """, unsafe_allow_html=True)
+
+
 def driver_portal(d, user):
+    st.markdown("""<style>
+    @media (max-width: 768px) {
+      .stApp .stTabs [data-baseweb="tab-list"] { position: fixed; bottom: 14px; left: 14px; right: 14px; z-index: 999;
+        border-radius: 34px; justify-content: space-around; gap: 2px; border: none;
+        background: linear-gradient(135deg,#D4AF37 0%,#F59E0B 60%,#EA580C 100%);
+        padding: 8px; box-shadow: 0 14px 36px rgba(245,158,11,.38); }
+      .stApp .stTabs [data-baseweb="tab"] { flex: 1; justify-content: center; padding: 11px 2px; border-radius: 26px; background: transparent !important; box-shadow: none !important; }
+      .stApp .stTabs [data-baseweb="tab"] p { font-size: 12px; color: #2b1b00 !important; font-weight: 800 !important; }
+      .stApp .stTabs [aria-selected="true"] { background: rgba(9,10,12,.9) !important; }
+      .stApp .stTabs [aria-selected="true"] p { color: #F5C542 !important; }
+      .block-container { padding-bottom: 120px !important; }
+    }</style>""", unsafe_allow_html=True)
     veh, trips, notifs = d["Vehicles"], d["Trips"], d["Notifications"]
     plates = veh["Plate"].tolist()
     my_name = user["name"]
     my_plate = user.get("plate", "")
 
-    st.markdown(f"""
-    <div class="erp-hero">
-        <div>
-            <div class="erp-hero-title">Welcome, {my_name}</div>
-            <div class="erp-hero-sub">Exact GPS + Exact KM Tracking</div>
-        </div>
-        <span class="erp-pill"><span class="live-dot"></span>DRIVER</span>
-    </div>
-    """, unsafe_allow_html=True)
+    hdr_ph = st.empty()
+    modal_ph = st.empty()
 
-    if my_plate and my_plate in plates:
-        vrow = veh[veh["Plate"] == my_plate].iloc[0]
-        odo = d["odo"].get(my_plate, vrow["Odometer"])
-        erp_kpi_html([
-            ("🚛 Your Vehicle", my_plate,
-             f"{vrow['Type']} · {vrow['Make_Model']}", "info"),
-            ("Odometer", f"{odo:,.0f} km", "Current reading", ""),
-        ])
-
-    # --- GPS capture (styled) ---
+    # --- GPS capture: auto tracker (with ALLOW button) + manual fallback ---
     gps_lat, gps_lng, gps_acc = None, None, None
-    if HAS_GEOLOC:
-        with st.container(key="gps_widget"):
-            st.caption("🎯 Tap to get / refresh my exact location")
-            try:
-                gps = streamlit_geolocation()
-                if gps and gps.get("latitude") is not None and gps.get("longitude") is not None:
-                    la, ln = float(gps["latitude"]), float(gps["longitude"])
-                    if is_valid_coord(la, ln):
-                        gps_lat, gps_lng, gps_acc = la, ln, gps.get("accuracy")
-                        st.session_state["_last_gps"] = (la, ln, gps_acc)
-            except Exception:
-                pass
     _active = not get_in_progress(trips, my_name).empty
     tracker = geo_tracker(interval=20 if _active else 60)
     if tracker:
         gps_lat, gps_lng, gps_acc = tracker["lat"], tracker["lng"], tracker.get("acc")
         st.session_state["_last_gps"] = (gps_lat, gps_lng, gps_acc)
+    if HAS_GEOLOC:
+        with st.expander("🎯 Manual location refresh"):
+            with st.container(key="gps_widget"):
+                try:
+                    gps = streamlit_geolocation()
+                    if gps and gps.get("latitude") is not None and gps.get("longitude") is not None:
+                        la, ln = float(gps["latitude"]), float(gps["longitude"])
+                        if is_valid_coord(la, ln) and not tracker:
+                            gps_lat, gps_lng, gps_acc = la, ln, gps.get("accuracy")
+                            st.session_state["_last_gps"] = (la, ln, gps_acc)
+                except Exception:
+                    pass
     saved_gps = st.session_state.get("_last_gps")
     if saved_gps and not is_valid_coord(gps_lat, gps_lng):
         gps_lat, gps_lng, gps_acc = saved_gps
-    gps_card(gps_lat, gps_lng, gps_acc)
+    if not is_valid_coord(gps_lat, gps_lng):
+        modal_ph.markdown("""<div class="gps-modal"><div class="pin">📍</div>
+            <h3>Enable Location Services</h3>
+            <p>Please enable location access so we can set your start point and track your delivery route.</p></div>""",
+                          unsafe_allow_html=True)
 
     in_progress = get_in_progress(trips, my_name)
     ready = get_ready_to_start(trips, my_name)
+    render_driver_home(hdr_ph, d, my_name, my_plate, gps_lat, gps_lng, gps_acc, in_progress, ready)
     if tracker:
         if not in_progress.empty:
             for _r in in_progress.itertuples():
@@ -2061,7 +2182,7 @@ def driver_portal(d, user):
         st.caption("🛰️ Auto-tracking is ON — if signal drops, points are kept on your phone and uploaded automatically.")
 
     tab_active, tab_request, tab_fuel, tab_history = st.tabs(
-        ["🚚 Active / Start", "➕ Request", "⛽ Fuel", "📋 History"])
+        ["🏠 Trip", "➕ Request", "⛽ Fuel", "📋 History"])
 
     # ======================================================================
     # TAB 1: ACTIVE / START
