@@ -22,6 +22,7 @@ import os
 import random
 import re
 import sqlite3
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -2549,7 +2550,12 @@ def driver_portal(d, user):
                                   ((cur_odo + est_road) if (cur_odo > 0 and est_road > 0) else cur_odo)
                 end_odo = 0.0  # drivers no longer type odometer; distance comes from GPS
 
-                if slide_action(f"end_{r.row_id}", "Slide to end trip", "end", "END TRIP"):
+                arrived = bool(cur_coords) and check_arrival(d, r, cur_coords[0], cur_coords[1], gps_acc)
+                if arrived:
+                    st.success("📍 You've arrived. Slide below to end the trip.")
+
+                if slide_action(f"end_{r.row_id}", "You've arrived, slide to end" if arrived else "Slide to end trip",
+                                "end", "END TRIP"):
                     lat_use, lng_use = None, None
                     if cur_coords:
                         lat_use, lng_use = cur_coords
@@ -2620,6 +2626,7 @@ def driver_portal(d, user):
                             "spd": f"{final_dist / (_mins / 60):.0f} km/h" if _mins else "–",
                             "src": dist_source,
                         }
+                        send_telegram(f"✅ {my_name} ({r.Plate}) ended trip to {r.To}: {final_dist:.1f} km.")
                         flash(f"✅ Delivery Registered! Exact KM: {final_dist:.1f} ({dist_source})")
 
                 st.divider()
@@ -2707,6 +2714,7 @@ def driver_portal(d, user):
                         if start_odo > cur_odo and not vrow.empty:
                             update_cells("Vehicles", int(vrow.iloc[0]["row_id"]),
                                          {"Odometer": start_odo})
+                        send_telegram(f"🚚 {my_name} ({r.Plate}) started: {r.From or 'Showroom'} → {r.To}.")
                         flash(f"🚀 Started at {lat_use:.6f}, {lng_use:.6f}")
 
         if in_progress.empty and ready.empty:
@@ -3768,6 +3776,163 @@ def page_reports(d, start, end, period_label):
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Telegram, arrival detection, silent-trip watcher, daily summary
+# ---------------------------------------------------------------------------
+ARRIVE_M = 150
+SILENT_MIN = 15
+SUMMARY_HOUR = 18  # Addis Ababa time
+
+
+def _secret(name):
+    try:
+        return str(st.secrets.get(name, "") or os.environ.get(name, "")).strip()
+    except Exception:
+        return os.environ.get(name, "").strip()
+
+
+def send_telegram(text):
+    token, chat = _secret("TELEGRAM_BOT_TOKEN"), _secret("TELEGRAM_CHAT_ID")
+    if not (token and chat):
+        return False
+    try:
+        body = urllib.parse.urlencode({"chat_id": chat, "text": text}).encode()
+        urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", body, timeout=8)
+        return True
+    except Exception as e:
+        print(f"[fleet] telegram failed: {type(e).__name__}")
+        return False
+
+
+@st.cache_resource
+def _sent_keys():
+    return set()
+
+
+def was_sent(d, key):
+    if key in _sent_keys():
+        return True
+    n = d["Notifications"]
+    return (not n.empty) and bool(((n["To_User"] == "_tg") & (n["Title"] == key)).any())
+
+
+def mark_sent(key):
+    _sent_keys().add(key)
+    notify("_tg", key, "sent")
+
+
+def metres_to_dest(r, lat, lng):
+    to_lat, to_lng = getattr(r, "To_Lat", 0) or 0, getattr(r, "To_Lng", 0) or 0
+    if not (is_valid_coord(to_lat, to_lng) and is_valid_coord(lat, lng)):
+        return None
+    return haversine_km(lat, lng, to_lat, to_lng) * 1000
+
+
+def check_arrival(d, r, lat, lng, acc=None):
+    """True if the truck is at the destination. Tells the manager once per trip."""
+    m = metres_to_dest(r, lat, lng)
+    if m is None or m > ARRIVE_M or (acc and float(acc) > ARRIVE_M):
+        return False
+    # ignore the first 2 minutes (destination right next to the start)
+    if pd.notna(r.Start_Time) and (pd.Timestamp.now() - r.Start_Time).total_seconds() < 120:
+        return False
+    key = f"arrive:{int(r.row_id)}:{r.Start_Time}"
+    if not was_sent(d, key):
+        mark_sent(key)
+        msg = f"{r.Driver} ({r.Plate}) has arrived at {r.To}."
+        notify("Manager", "Arrived", msg, "success")
+        send_telegram("📍 " + msg)
+    return True
+
+
+def daily_summary_text(d):
+    today = pd.Timestamp(dt.date.today())
+    t, f = d["Trips"], d["Fuel_Log"]
+    done = t[(t["Status"].str.lower() == "completed") &
+             (t["End_Time"].dt.normalize() == today)] if not t.empty else t
+    fuel = f[f["Date"].dt.normalize() == today] if not f.empty else f
+    km = done["Distance"].sum() if not done.empty else 0
+    liters = fuel["Liters"].sum() if not fuel.empty else 0
+    cost = fuel["Total"].sum() if not fuel.empty else 0
+    return (f"📊 Daily summary, {eth_today_str()}\n"
+            f"Deliveries: {len(done)}\nDistance: {km:,.1f} km\n"
+            f"Fuel: {liters:,.1f} L ({etb(cost)})\n"
+            f"Still on the road: {len(get_in_progress(t))}")
+
+
+def watch_once():
+    d = load_all()
+    for r in get_in_progress(d["Trips"]).itertuples():
+        wp = get_waypoints_for_trip(d, r.row_id)
+        last = r.Start_Time
+        if not wp.empty and pd.notna(wp["Timestamp"].iloc[-1]):
+            last = wp["Timestamp"].iloc[-1]
+            if check_arrival(d, r, float(wp["Lat"].iloc[-1]), float(wp["Lng"].iloc[-1])):
+                # arrived, but the trip is still open
+                first = next((row.Timestamp for row in wp.itertuples()
+                              if (metres_to_dest(r, row.Lat, row.Lng) or 9e9) <= ARRIVE_M), None)
+                key = f"forgot:{int(r.row_id)}:{r.Start_Time}"
+                if first is not None and (pd.Timestamp.now() - first).total_seconds() > SILENT_MIN * 60 \
+                        and not was_sent(d, key):
+                    if send_telegram(f"⏰ {r.Driver} ({r.Plate}) reached {r.To} but has not ended the trip."):
+                        mark_sent(key)
+        if pd.notna(last):
+            mins = int((pd.Timestamp.now() - last).total_seconds() // 60)
+            key = f"silent:{int(r.row_id)}:{last}"
+            if mins >= SILENT_MIN and not was_sent(d, key):
+                if send_telegram(f"⚠️ No GPS from {r.Driver} ({r.Plate}) for {mins} min. Trip to {r.To}."):
+                    mark_sent(key)
+    eat_now = dt.datetime.utcnow() + dt.timedelta(hours=3)
+    key = f"daily:{eat_now:%Y-%m-%d}"
+    if eat_now.hour >= SUMMARY_HOUR and not was_sent(d, key):
+        if send_telegram(daily_summary_text(d)):
+            mark_sent(key)
+
+
+@st.cache_resource
+def start_watcher():
+    """One background thread per server; runs while the app is awake."""
+    def loop():
+        while True:
+            try:
+                if _secret("TELEGRAM_BOT_TOKEN"):
+                    watch_once()
+            except Exception as e:
+                print(f"[fleet] watcher: {e}")
+            time.sleep(180)
+    th = threading.Thread(target=loop, daemon=True)
+    th.start()
+    return th
+
+
+def page_scoreboard(d):
+    erp_section("🏆 Driver Scoreboard", "On-time = finished on or before the trip's scheduled date")
+    t = d["Trips"]
+    done = t[(t["Status"].str.lower() == "completed") & t["End_Time"].notna()].copy() if not t.empty else t
+    if done.empty:
+        st.info("No completed deliveries yet.")
+        return
+
+    def month_of(ts):
+        ey, em, _ = greg_to_eth(ts.date())
+        return (ey, em, f"{ETH_MONTHS[em-1]} {ey}") if ey else (ts.year, ts.month, f"{ts:%B %Y}")
+
+    done["M"] = done["End_Time"].apply(month_of)
+    months = sorted(done["M"].unique(), reverse=True)
+    pick = st.selectbox("Month", months, format_func=lambda m: m[2], key="score_month")
+    m = done[done["M"] == pick].copy()
+    m["OnTime"] = (m["End_Time"].dt.normalize() <= m["Date"].dt.normalize()).where(m["Date"].notna())
+    m["OnTime"] = pd.to_numeric(m["OnTime"], errors="coerce")
+    g = (m.groupby("Driver").agg(Deliveries=("row_id", "count"), Km=("Distance", "sum"),
+                                 OnTime=("OnTime", "mean"))
+         .sort_values(["Deliveries", "OnTime", "Km"], ascending=False).reset_index())
+    medals = ["🥇", "🥈", "🥉"]
+    g.insert(0, "Rank", [medals[i] if i < 3 else str(i + 1) for i in range(len(g))])
+    g["Km"] = g["Km"].round(1)
+    g["OnTime"] = (g["OnTime"] * 100).map(lambda v: f"{v:.0f}%" if pd.notna(v) else "–")
+    st.dataframe(g.rename(columns={"OnTime": "On-time"}), hide_index=True, use_container_width=True)
+
+
 def main():
     try:
         data = load_all()
@@ -3778,6 +3943,8 @@ def main():
         st.error("Could not read data. Wait a minute and try again.")
         st.caption(f"{type(e).__name__}: {str(e)[:200]}")
         st.stop()
+
+    start_watcher()
 
     _tok = st.query_params.get("track")
     if _tok:
@@ -3831,6 +3998,12 @@ def main():
             st.session_state.pop("_user", None)
             st.rerun()
 
+        if user["role"].lower() != "driver" and st.button("✈️ Test Telegram", use_container_width=True):
+            if send_telegram("Fleet Command test message ✅"):
+                st.success("Sent")
+            else:
+                st.error("Not sent. Check the Telegram secrets.")
+
         st.divider()
         st.markdown("### 📅 Ethiopian Filter")
         opt = st.radio("Period (EC)",
@@ -3872,6 +4045,7 @@ def main():
         ("exp",   "💰 Expenses"),
         ("veh",   "🚛 Fleet"),
         ("drv",   "🧑‍✈️ Drivers"),
+        ("score", "🏆 Scoreboard"),
         ("rep",   "📈 Reports"),
     ]
     labels_map = dict(PAGES)
@@ -3888,6 +4062,12 @@ def main():
 
     try:
         if active == "dash":
+            n = data["Notifications"]
+            if not n.empty:
+                arr = n[(n["To_User"] == "Manager") & (n["Title"] == "Arrived") &
+                        (n["Date"].dt.date == today)]
+                for msg in arr["Message"].tail(5):
+                    st.success("📍 " + msg)
             page_dashboard(data, start, end)
         elif active == "deliv":
             page_deliveries(data)
@@ -3903,6 +4083,8 @@ def main():
             page_expenses(data)
         elif active == "veh":
             page_vehicles(data)
+        elif active == "score":
+            page_scoreboard(data)
         elif active == "drv":
             page_drivers(data)
         else:
