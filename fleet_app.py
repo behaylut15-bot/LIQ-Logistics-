@@ -2154,6 +2154,116 @@ def auto_save_waypoint(d, trip_id, tr, start_ms=0, min_move_m=25, max_gap_s=90):
         st.session_state[k] = last
 
 
+
+# ---------------------------------------------------------------------------
+# Customer tracking link (no login, per-trip signed token)
+# ---------------------------------------------------------------------------
+@st.cache_resource
+def _track_secret():
+    try:
+        sec = st.secrets.get("TRACK_SECRET")
+        if sec:
+            return str(sec).encode()
+    except Exception:
+        pass
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".track_secret")
+    try:
+        if os.path.exists(path):
+            return open(path, "rb").read()
+        k = os.urandom(32).hex().encode()
+        open(path, "wb").write(k)
+        return k
+    except Exception:
+        return b"change-me-set-TRACK_SECRET"
+
+
+def make_track_token(row_id):
+    sig = hmac.new(_track_secret(), f"trip:{int(row_id)}".encode(), "sha256").hexdigest()[:16]
+    return f"{int(row_id)}.{sig}"
+
+
+def parse_track_token(tok):
+    try:
+        rid, sig = str(tok).split(".")
+        good = hmac.new(_track_secret(), f"trip:{int(rid)}".encode(), "sha256").hexdigest()[:16]
+        return int(rid) if hmac.compare_digest(sig, good) else None
+    except Exception:
+        return None
+
+
+def tracking_link_ui(r):
+    base = st.session_state.get("_app_url") or ""
+    try:
+        base = base or str(st.secrets.get("APP_URL", ""))
+    except Exception:
+        pass
+    with st.expander("🔗 Customer tracking link"):
+        base = st.text_input("Your app address (once)", value=base, key=f"appurl_{r.row_id}",
+                             placeholder="https://yourapp.streamlit.app").strip().rstrip("/")
+        st.session_state["_app_url"] = base
+        url = f"{base}/?track={make_track_token(r.row_id)}" if base else f"?track={make_track_token(r.row_id)}"
+        st.code(url, language=None)
+        msg = urllib.parse.quote(f"Track your delivery live: {url}")
+        ph = re.sub(r"\D", "", str(getattr(r, "Customer_Phone", "") or ""))
+        st.link_button("📲 Send on WhatsApp", f"https://wa.me/{ph}?text={msg}" if ph else f"https://wa.me/?text={msg}",
+                       use_container_width=True)
+
+
+def customer_tracking_page(d, rid):
+    st.markdown(f"""
+    <div class="brand-header" style="justify-content:center">
+      <div class="brand-left"><div>{logo_html(46)}</div>
+      <div><div class="brand-title">YOUR <span class="accent">DELIVERY</span></div>
+      <div class="brand-sub">Live tracking</div></div></div></div>""", unsafe_allow_html=True)
+
+    @st.fragment(run_every=20)
+    def live():
+        data = load_all()
+        t = data["Trips"]
+        row = t[t["row_id"] == rid] if not t.empty else t
+        if row.empty:
+            st.error("Tracking link not found.")
+            return
+        r = next(row.itertuples())
+        status = str(r.Status or "").lower()
+        first = (str(r.Driver or "").split() or ["Your driver"])[0]
+        dest = (float(r.To_Lat), float(r.To_Lng)) if is_valid_coord(getattr(r, "To_Lat", 0) or 0, getattr(r, "To_Lng", 0) or 0) else None
+        if status == "completed":
+            st.success("✅ Delivered. Thank you!")
+            return
+        if status != "in progress":
+            st.info("📋 Your delivery is scheduled. Tracking starts when the driver leaves.")
+            return
+        wp = get_waypoints_for_trip(data, rid)
+        pos = None
+        if not wp.empty:
+            try:
+                pos = (float(wp["Lat"].iloc[-1]), float(wp["Lng"].iloc[-1]))
+            except Exception:
+                pos = None
+        if not (pos and is_valid_coord(*pos)):
+            sl, sg = getattr(r, "Start_Lat", 0) or 0, getattr(r, "Start_Lng", 0) or 0
+            pos = (sl, sg) if is_valid_coord(sl, sg) else None
+        eta = ""
+        if pos and dest:
+            km, _ = exact_road_distance(pos, dest)
+            mins = max(1, int(km / 30 * 60))
+            eta = f"{km:.1f} km away · about {mins} min"
+        st.markdown(f"""
+        <div class="delivery-card-active">
+          <div class="radar-wrap"><div class="radar-ring"></div><div class="radar-ring delay"></div><div class="truck-icon">🚚</div></div>
+          <div style="font-size:11px;letter-spacing:2px;color:{SAGE_HEX};font-weight:700"><span class="live-dot"></span>ON THE WAY</div>
+          <div style="font-size:21px;font-weight:700;color:{IVORY_HEX};margin:6px 0">{first} is bringing your order</div>
+          <div style="color:{STONE_HEX};font-size:13px">📦 {r.Cargo or 'Your order'}</div>
+          <div style="color:{IVORY_HEX};font-size:15px;font-weight:700;margin-top:8px">{eta or 'Locating the truck…'}</div>
+        </div>""", unsafe_allow_html=True)
+        if pos and HAS_FOLIUM:
+            fleet_map(f"cust_{rid}", start=None, dest=dest, current=pos, height=360,
+                      label="🗺️ Show map", default_on=True)
+        st.caption("Updates automatically every 20 seconds.")
+    live()
+
+
 def gate(d):
     if st.session_state.get("_user"):
         return True
