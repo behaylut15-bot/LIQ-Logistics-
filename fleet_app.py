@@ -1387,7 +1387,7 @@ def _new_waypoints():
     return []
 
 
-@st.cache_data(ttl=60, show_spinner="Syncing with Google Sheets…")
+@st.cache_data(ttl=180, show_spinner="Syncing with Google Sheets…")
 def load_all():
     _new_waypoints().clear()
     out = {}
@@ -1451,6 +1451,9 @@ def write_row(title, values, refresh=True):
         conn.execute(f'INSERT INTO "{title}" ({cols}) VALUES ({ph})', row)
         conn.commit()
         conn.close()
+    if title == "Fuel_Log":
+        send_async(f"⛽ Fuel: {row[1]} ({row[2]})\n{row[3]} L, total {row[5]} ETB\n"
+                   f"Station: {row[7] or '-'}, odometer {row[6]}")
     if refresh:
         load_all.clear()
 
@@ -2082,12 +2085,13 @@ _GEO_HTML = """<!doctype html><html><body style="margin:0;font-family:system-ui,
 <script>
 const KEY="fleet_geo_queue_v1";
 function send(t,o){window.parent.postMessage(Object.assign({isStreamlitMessage:true,type:t},o),"*")}
+let curH=0;function setH(h){if(h!==curH){curH=h;send("streamlit:setFrameHeight",{height:h})}}
 let q=[];try{q=JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){}
 let every=30000,last=0,watching=false,lastPos=null,denied=false;
 const pill=document.getElementById("pill"),allow=document.getElementById("allow");
 allow.onclick=()=>{navigator.geolocation.getCurrentPosition(onPos,onErr,{enableHighAccuracy:true,timeout:20000})};
 function save(){try{localStorage.setItem(KEY,JSON.stringify(q.slice(-3000)))}catch(e){}}
-function ui(){const on=navigator.onLine;let c,t;const need=!lastPos&&!q.length;allow.style.display=need?"block":"none";pill.style.display=need&&!denied?"none":"inline-block";send("streamlit:setFrameHeight",{height:need?60:34});
+function ui(){const on=navigator.onLine;let c,t;const need=!lastPos&&!q.length;allow.style.display=need?"block":"none";pill.style.display=need&&!denied?"none":"inline-block";setH(need?(denied?96:60):34);
  if(denied){c="#EF4444";t="📍 Location blocked - allow it in browser settings"}
  else if(!on){c="#F59E0B";t="🟠 Offline - "+q.length+" points saved on phone"}
  else if(q.length>1){c="#38BDF8";t="🔄 Syncing "+q.length+" saved points…"}
@@ -2106,13 +2110,19 @@ setInterval(()=>{ui();if(q.length&&navigator.onLine)flush()},15000);
 window.addEventListener("message",ev=>{if(ev.data&&ev.data.type==="streamlit:render"){
  const a=ev.data.args||{};if(a.interval)every=a.interval*1000;
  if(a.ack){q=q.filter(x=>x.ts>a.ack);save()}
- start();ui();send("streamlit:setFrameHeight",{height:34})}});
+ start();ui()}});
 send("streamlit:componentReady",{apiVersion:1});
 </script></body></html>"""
 try:
     os.makedirs(_GEO_DIR, exist_ok=True)
-    with open(os.path.join(_GEO_DIR, "index.html"), "w", encoding="utf-8") as _f:
-        _f.write(_GEO_HTML)
+    _gp = os.path.join(_GEO_DIR, "index.html")
+    _old = ""
+    if os.path.exists(_gp):
+        with open(_gp, encoding="utf-8") as _f:
+            _old = _f.read()
+    if _old != _GEO_HTML:  # don't rewrite on every rerun
+        with open(_gp, "w", encoding="utf-8") as _f:
+            _f.write(_GEO_HTML)
     _geo_component = components.declare_component("fleet_geo_tracker", path=_GEO_DIR)
 except Exception:
     _geo_component = None
@@ -2412,7 +2422,7 @@ def driver_portal(d, user):
     # --- GPS capture: auto tracker (with ALLOW button) + manual fallback ---
     gps_lat, gps_lng, gps_acc = None, None, None
     _active = not get_in_progress(trips, my_name).empty
-    tracker = geo_tracker(interval=20 if _active else 60)
+    tracker = geo_tracker(interval=30 if _active else 90)
     if tracker:
         gps_lat, gps_lng, gps_acc = tracker["lat"], tracker["lng"], tracker.get("acc")
         st.session_state["_last_gps"] = (gps_lat, gps_lng, gps_acc)
@@ -2432,10 +2442,8 @@ def driver_portal(d, user):
     if saved_gps and not is_valid_coord(gps_lat, gps_lng):
         gps_lat, gps_lng, gps_acc = saved_gps
     if not is_valid_coord(gps_lat, gps_lng):
-        modal_ph.markdown("""<div class="gps-modal"><div class="pin">📍</div>
-            <h3>Enable Location Services</h3>
-            <p>Please enable location access so we can set your start point and track your delivery route.</p></div>""",
-                          unsafe_allow_html=True)
+        modal_ph.info("📍 Location is off. You can still start and end trips. "
+                      "Turn it on in your browser for live tracking.")
 
     in_progress = get_in_progress(trips, my_name)
     ready = get_ready_to_start(trips, my_name)
@@ -2521,8 +2529,10 @@ def driver_portal(d, user):
                                    use_container_width=True)
 
                 if cur_coords and has_start:
-                    road_km, src = exact_road_distance((s_lat, s_lng), cur_coords)
-                    st.info(f"📏 **Road distance so far: {road_km:.1f} km**  \n_Source: {src}_")
+                    _w = get_waypoints_for_trip(d, r.row_id)
+                    _p = [(s_lat, s_lng)] + ([] if _w.empty else list(zip(_w["Lat"], _w["Lng"]))) + [cur_coords]
+                    so_far = sum(haversine_km(x[0], x[1], y[0], y[1]) for x, y in zip(_p, _p[1:]))
+                    st.info(f"📏 **Distance so far: about {so_far:.1f} km**")
                     if st.button("📍 Save Current GPS Waypoint", key=f"wp_{r.row_id}",
                                  use_container_width=True):
                         save_waypoint(d, r.row_id, gps_lat, gps_lng,
@@ -2542,12 +2552,6 @@ def driver_portal(d, user):
                 vrow = veh[veh["Plate"] == r.Plate]
                 cur_odo = float(vrow.iloc[0]["Odometer"]) if not vrow.empty else 0.0
                 start_km = getattr(r, "Start_Km", 0.0) or 0.0
-                est_road = 0.0
-                end_coords_est = cur_coords or end_pin or dest_coords
-                if is_valid_coord(s_lat, s_lng) and end_coords_est:
-                    est_road, _ = exact_road_distance((s_lat, s_lng), end_coords_est)
-                default_end_odo = (start_km + est_road) if (start_km > 0 and est_road > 0) else \
-                                  ((cur_odo + est_road) if (cur_odo > 0 and est_road > 0) else cur_odo)
                 end_odo = 0.0  # drivers no longer type odometer; distance comes from GPS
 
                 arrived = bool(cur_coords) and check_arrival(d, r, cur_coords[0], cur_coords[1], gps_acc)
@@ -2626,7 +2630,7 @@ def driver_portal(d, user):
                             "spd": f"{final_dist / (_mins / 60):.0f} km/h" if _mins else "–",
                             "src": dist_source,
                         }
-                        send_telegram(f"✅ {my_name} ({r.Plate}) ended trip to {r.To}: {final_dist:.1f} km.")
+                        send_async(f"✅ {my_name} ({r.Plate}) ended trip to {r.To}: {final_dist:.1f} km.")
                         flash(f"✅ Delivery Registered! Exact KM: {final_dist:.1f} ({dist_source})")
 
                 st.divider()
@@ -2714,7 +2718,7 @@ def driver_portal(d, user):
                         if start_odo > cur_odo and not vrow.empty:
                             update_cells("Vehicles", int(vrow.iloc[0]["row_id"]),
                                          {"Odometer": start_odo})
-                        send_telegram(f"🚚 {my_name} ({r.Plate}) started: {r.From or 'Showroom'} → {r.To}.")
+                        send_async(f"🚚 {my_name} ({r.Plate}) started: {r.From or 'Showroom'} → {r.To}.")
                         flash(f"🚀 Started at {lat_use:.6f}, {lng_use:.6f}")
 
         if in_progress.empty and ready.empty:
@@ -3818,7 +3822,16 @@ def was_sent(d, key):
 
 def mark_sent(key):
     _sent_keys().add(key)
-    notify("_tg", key, "sent")
+    try:  # no cache reload for a bookkeeping row
+        write_row("Notifications", [dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                    "_tg", key, "sent", "info", "Unread"], refresh=False)
+    except Exception:
+        pass
+
+
+def send_async(text):
+    """Send without making the person wait."""
+    threading.Thread(target=send_telegram, args=(text,), daemon=True).start()
 
 
 def metres_to_dest(r, lat, lng):
@@ -3841,7 +3854,7 @@ def check_arrival(d, r, lat, lng, acc=None):
         mark_sent(key)
         msg = f"{r.Driver} ({r.Plate}) has arrived at {r.To}."
         notify("Manager", "Arrived", msg, "success")
-        send_telegram("📍 " + msg)
+        send_async("📍 " + msg)
     return True
 
 
@@ -3857,7 +3870,27 @@ def daily_summary_text(d):
     return (f"📊 Daily summary, {eth_today_str()}\n"
             f"Deliveries: {len(done)}\nDistance: {km:,.1f} km\n"
             f"Fuel: {liters:,.1f} L ({etb(cost)})\n"
-            f"Still on the road: {len(get_in_progress(t))}")
+            + "".join(f"  {p}: {g['Liters'].sum():,.1f} L\n" for p, g in
+                      (fuel.groupby("Plate") if not fuel.empty else []))
+            + f"Still on the road: {len(get_in_progress(t))}")
+
+
+def fuel_report_text(d, start, end, label):
+    f = in_period(d["Fuel_Log"], "Date", start, end)
+    if f.empty:
+        return f"⛽ Fuel report, {label}\nNo fuel entries."
+    eff = in_period(fuel_efficiency(d["Fuel_Log"]), "Date", start, end)
+    lines = [f"⛽ Fuel report, {label}",
+             f"Total: {f['Liters'].sum():,.1f} L, {etb(f['Total'].sum())}, {len(f)} fill-ups", ""]
+    for plate, g in f.groupby("Plate"):
+        kml = eff[eff["Plate"] == plate]["KmPerL"].mean()
+        lines.append(f"{plate}: {g['Liters'].sum():,.1f} L, {etb(g['Total'].sum())}"
+                     + (f", {kml:.1f} km/L" if pd.notna(kml) else ""))
+    bad = detect_fuel_anomalies(d["Fuel_Log"], d["Vehicles"])
+    if not bad.empty:
+        lines += ["", "⚠️ Check these (all dates):"]
+        lines += [f"{r.Plate}: {r.Reason}" for r in bad.head(5).itertuples()]
+    return "\n".join(lines)[:4000]
 
 
 def watch_once():
@@ -4022,6 +4055,11 @@ def main():
         }
         start, end, period_label = PERIODS[opt]
         st.info(f"**Active:** {period_label}")
+        if user["role"].lower() != "driver" and st.button("⛽ Send fuel report", use_container_width=True):
+            if send_telegram(fuel_report_text(data, start, end, period_label)):
+                st.success("Sent to Telegram")
+            else:
+                st.error("Not sent. Check the Telegram secrets.")
 
         with st.expander("🔄 EC ↔ GC Converter"):
             conv_g = st.date_input("Pick Gregorian", value=today)
