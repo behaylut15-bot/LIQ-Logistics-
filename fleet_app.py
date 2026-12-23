@@ -1492,6 +1492,16 @@ def in_period(df, col, start, end):
 
 
 def notify(to_user, title, message, ntype="info"):
+    heading = {
+        "New Delivery Task": f"📦 New delivery assigned to {to_user}",
+        "New Driver Request": "🙋 New driver request (waiting for approval)",
+        "Request Approved": f"✅ Request approved for {to_user}",
+        "Request Rejected": f"❌ Request rejected for {to_user}",
+    }.get(title)
+    if heading:
+        # the approval text is written to the driver; reword it for the group
+        text = message.replace("Your trip", "Trip").replace(" Tap START TRIP.", "")
+        send_async(f"{heading}\n{text}")
     try:
         write_row("Notifications", [
             dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
