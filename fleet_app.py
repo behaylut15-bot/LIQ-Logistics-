@@ -926,6 +926,45 @@ def exact_road_distance(origin, destination):
     return round(d, 1), "Straight-line (Haversine)"
 
 
+def trip_km(d, trip_id, start, end, road=True):
+    """Driven km from GPS points. Weak points, jumps and parked drift are ignored;
+    gaps (offline / phone locked) are measured by road (Google Maps if a key is set)."""
+    acc_col = SCHEMA["Trip_Waypoints"][4]
+    pts = []
+    w = get_waypoints_for_trip(d, trip_id)
+    if not w.empty:
+        for row in w.to_dict("records"):
+            la, ln = row.get("Lat"), row.get("Lng")
+            acc = pd.to_numeric(row.get(acc_col), errors="coerce")
+            if is_valid_coord(la, ln) and not (pd.notna(acc) and acc > 60):
+                pts.append((float(la), float(ln), pd.to_datetime(row.get("Timestamp"), errors="coerce")))
+    n_gps = len(pts)
+    if start and is_valid_coord(*start):
+        pts.insert(0, (float(start[0]), float(start[1]), pd.NaT))
+    if end and is_valid_coord(*end):
+        pts.append((float(end[0]), float(end[1]), pd.NaT))
+    if len(pts) < 2 or n_gps == 0:
+        return 0.0
+    total, last, lookups = 0.0, pts[0], 0
+    for p in pts[1:]:
+        km = haversine_km(last[0], last[1], p[0], p[1])
+        if km < 0.03:  # parked / GPS drift
+            continue
+        if pd.notna(last[2]) and pd.notna(p[2]):
+            secs = (p[2] - last[2]).total_seconds()
+            if secs > 0 and km / secs * 3600 > 150:  # impossible jump
+                continue
+        if km > 0.4:  # gap: follow the road, not a straight line
+            if road and lookups < 25:
+                km = exact_road_distance(last[:2], p[:2])[0] or km
+                lookups += 1
+            else:
+                km *= 1.25
+        total += km
+        last = p
+    return round(total, 1)
+
+
 def gmaps_view_url(lat, lng):
     if not is_valid_coord(lat, lng):
         return None
@@ -2115,10 +2154,15 @@ function onPos(p){denied=false;const now=Date.now();
 function onErr(e){denied=(e.code===1);ui()}
 function start(){if(watching||!navigator.geolocation)return;watching=true;
  navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:5000,timeout:20000})}
+let lock=null,wantAwake=false;
+async function awake(){if(!wantAwake){if(lock){lock.release();lock=null}return}
+ if(lock&&!lock.released)return;try{lock=await navigator.wakeLock.request("screen")}catch(e){lock=null}}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){awake();ui();flush()}});
 window.addEventListener("online",()=>{ui();flush()});window.addEventListener("offline",ui);
 setInterval(()=>{ui();if(q.length&&navigator.onLine)flush()},15000);
 window.addEventListener("message",ev=>{if(ev.data&&ev.data.type==="streamlit:render"){
  const a=ev.data.args||{};if(a.interval)every=a.interval*1000;
+ wantAwake=!!a.awake;awake();
  if(a.ack){q=q.filter(x=>x.ts>a.ack);save()}
  start();ui()}});
 send("streamlit:componentReady",{apiVersion:1});
@@ -2138,11 +2182,11 @@ except Exception:
     _geo_component = None
 
 
-def geo_tracker(interval=30, key="auto_geo"):
+def geo_tracker(interval=30, key="auto_geo", awake=False):
     if _geo_component is None:
         return None
     try:
-        v = _geo_component(interval=interval, ack=st.session_state.get("_geo_ack", 0), key=key, default=None)
+        v = _geo_component(interval=interval, awake=awake, ack=st.session_state.get("_geo_ack", 0), key=key, default=None)
     except Exception:
         return None
     if v and v.get("lat") is not None and is_valid_coord(v["lat"], v["lng"]):
@@ -2432,7 +2476,9 @@ def driver_portal(d, user):
     # --- GPS capture: auto tracker (with ALLOW button) + manual fallback ---
     gps_lat, gps_lng, gps_acc = None, None, None
     _active = not get_in_progress(trips, my_name).empty
-    tracker = geo_tracker(interval=30 if _active else 90)
+    if _active:
+        st.caption("📱 Keep this app open on screen during the trip. Don't lock the phone.")
+    tracker = geo_tracker(interval=30 if _active else 90, awake=_active)
     if tracker:
         gps_lat, gps_lng, gps_acc = tracker["lat"], tracker["lng"], tracker.get("acc")
         st.session_state["_last_gps"] = (gps_lat, gps_lng, gps_acc)
@@ -2539,9 +2585,7 @@ def driver_portal(d, user):
                                    use_container_width=True)
 
                 if cur_coords and has_start:
-                    _w = get_waypoints_for_trip(d, r.row_id)
-                    _p = [(s_lat, s_lng)] + ([] if _w.empty else list(zip(_w["Lat"], _w["Lng"]))) + [cur_coords]
-                    so_far = sum(haversine_km(x[0], x[1], y[0], y[1]) for x, y in zip(_p, _p[1:]))
+                    so_far = trip_km(d, r.row_id, (s_lat, s_lng), cur_coords, road=False)
                     st.info(f"📏 **Distance so far: about {so_far:.1f} km**")
                     if st.button("📍 Save Current GPS Waypoint", key=f"wp_{r.row_id}",
                                  use_container_width=True):
@@ -2592,18 +2636,16 @@ def driver_portal(d, user):
                         if is_valid_coord(s_lat, s_lng):
                             road_km, src_used = exact_road_distance((s_lat, s_lng),
                                                                     (lat_use, lng_use))
-                        # Driven path from GPS waypoints (works for round trips too)
+                        # Driven path from GPS points (works for round trips too)
+                        check_note = ""
                         try:
-                            _pts = [(s_lat, s_lng)] if is_valid_coord(s_lat, s_lng) else []
-                            _w = get_waypoints_for_trip(d, r.row_id)
-                            if not _w.empty:
-                                _pts += [(float(a), float(b)) for a, b in zip(_w["Lat"], _w["Lng"])
-                                         if is_valid_coord(a, b)]
-                            _pts.append((lat_use, lng_use))
-                            trail_km = sum(haversine_km(a[0], a[1], b[0], b[1])
-                                           for a, b in zip(_pts, _pts[1:])) * 1.1
-                            if trail_km > road_km and len(_pts) > 2:
-                                road_km, src_used = round(trail_km, 1), "GPS trail (driven path)"
+                            gps_km = trip_km(d, r.row_id,
+                                             (s_lat, s_lng) if is_valid_coord(s_lat, s_lng) else None,
+                                             (lat_use, lng_use))
+                            if gps_km > 0:
+                                if road_km > 0 and abs(gps_km - road_km) > max(2, road_km * 0.4):
+                                    check_note = f" | CHECK KM (map route {road_km:.1f})"
+                                road_km, src_used = gps_km, "GPS trail (driven path)"
                         except Exception:
                             pass
                         odo_delta = 0.0
@@ -2624,7 +2666,7 @@ def driver_portal(d, user):
                             "Distance": round(final_dist, 1) if final_dist > 0 else 0,
                             "End_Km": end_odo if end_odo > 0 else "",
                             "Status": "Completed",
-                            "Approval_Note": f"Exact KM: {final_dist:.1f} ({dist_source})",
+                            "Approval_Note": f"KM: {final_dist:.1f} ({dist_source}){check_note}",
                         })
                         if end_odo > cur_odo and not vrow.empty:
                             update_cells("Vehicles", int(vrow.iloc[0]["row_id"]),
@@ -2640,7 +2682,7 @@ def driver_portal(d, user):
                             "spd": f"{final_dist / (_mins / 60):.0f} km/h" if _mins else "–",
                             "src": dist_source,
                         }
-                        send_async(f"✅ {my_name} ({r.Plate}) ended trip to {r.To}: {final_dist:.1f} km.")
+                        send_async(f"✅ {my_name} ({r.Plate}) ended trip to {r.To}: {final_dist:.1f} km.{check_note}")
                         flash(f"✅ Delivery Registered! Exact KM: {final_dist:.1f} ({dist_source})")
 
                 st.divider()
