@@ -10,6 +10,7 @@ Fixes:
   * Exact KM via: Odometer delta -> Google Directions/OSRM road km -> Haversine
 """
 import base64
+import gc
 import difflib
 import hashlib
 import hmac
@@ -876,7 +877,7 @@ def _pick_online(k, label, coords):
     st.session_state[k] = label
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
+@st.cache_data(ttl=86400, max_entries=300, show_spinner=False)
 def geocode_text(text):
     """Free geocoding via Nominatim (OpenStreetMap). Returns (lat,lng) or None."""
     if not text or not str(text).strip():
@@ -1475,6 +1476,20 @@ def load_all():
             for p, v in df.groupby("Plate")[col].max().items():
                 odo[p] = max(odo.get(p, 0.0), float(v))
     out["odo"] = odo
+
+    # --- memory guard: keep GPS points only for live trips + the last 14 days ---
+    try:
+        wp = out["Trip_Waypoints"]
+        t = out["Trips"]
+        if len(wp) > 2000 and not t.empty:
+            keep = t[(t["Status"].str.lower() == "in progress") | t["End_Time"].isna()
+                     | (t["End_Time"] >= pd.Timestamp.now() - pd.Timedelta(days=14))]
+            ids = {str(int(float(x))) for x in keep["row_id"]}
+            tid = wp["Trip_ID"].astype(str).str.replace(r"\.0$", "", regex=True)
+            wp = wp[tid.isin(ids)]
+        out["Trip_Waypoints"] = wp.tail(15000).reset_index(drop=True)
+    except Exception as e:
+        print(f"[fleet] waypoint trim skipped: {e}")
     return out
 
 
@@ -2281,7 +2296,7 @@ def customer_tracking_page(d, rid):
       <div><div class="brand-title">YOUR <span class="accent">DELIVERY</span></div>
       <div class="brand-sub">Live tracking</div></div></div></div>""", unsafe_allow_html=True)
 
-    @st.fragment(run_every=20)
+    @st.fragment(run_every=30)
     def live():
         data = load_all()
         t = data["Trips"]
@@ -2478,7 +2493,7 @@ def driver_portal(d, user):
     _active = not get_in_progress(trips, my_name).empty
     if _active:
         st.caption("📱 Keep this app open on screen during the trip. Don't lock the phone.")
-    tracker = geo_tracker(interval=30 if _active else 90, awake=_active)
+    tracker = geo_tracker(interval=30 if _active else 300, awake=_active)
     if tracker:
         gps_lat, gps_lng, gps_acc = tracker["lat"], tracker["lng"], tracker.get("acc")
         st.session_state["_last_gps"] = (gps_lat, gps_lng, gps_acc)
@@ -4018,7 +4033,16 @@ def page_scoreboard(d):
     st.dataframe(g.rename(columns={"OnTime": "On-time"}), hide_index=True, use_container_width=True)
 
 
+@st.cache_resource
+def _gc_counter():
+    return [0]
+
+
 def main():
+    _c = _gc_counter()
+    _c[0] += 1
+    if _c[0] % 25 == 0:
+        gc.collect()
     try:
         data = load_all()
     except KeyError as e:
