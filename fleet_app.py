@@ -2163,9 +2163,13 @@ function ui(){const on=navigator.onLine;let c,t;const need=!lastPos&&!q.length;a
  pill.style.color=c;pill.style.borderColor=c;pill.textContent=t}
 function flush(){if(!lastPos&&!q.length)return;const top=q.length?q[q.length-1]:lastPos;
  send("streamlit:setComponentValue",{dataType:"json",value:{lat:top.lat,lng:top.lng,acc:top.acc,speed:top.speed,ts:top.ts,batch:q.slice(-500),bid:Date.now()}})}
+function dm(a,b){const R=6371000,r=Math.PI/180,x=(b.lng-a.lng)*r*Math.cos((a.lat+b.lat)/2*r),y=(b.lat-a.lat)*r;return R*Math.sqrt(x*x+y*y)}
 function onPos(p){denied=false;const now=Date.now();
  lastPos={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy,speed:p.coords.speed,ts:now};
- if(now-last<every){ui();return}last=now;q.push(lastPos);save();ui();if(navigator.onLine)flush()}
+ const pq=q.length?q[q.length-1]:null;
+ const moving=(p.coords.speed!=null&&p.coords.speed>1.5)||(pq&&dm(pq,lastPos)>30);
+ const gap=wantAwake?(moving?8000:45000):every;   /* live trip: a point every 8s while moving */
+ if(now-last<gap){ui();return}last=now;q.push(lastPos);save();ui();if(navigator.onLine)flush()}
 function onErr(e){denied=(e.code===1);ui()}
 function start(){if(watching||!navigator.geolocation)return;watching=true;
  navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:5000,timeout:20000})}
@@ -2209,7 +2213,7 @@ def geo_tracker(interval=30, key="auto_geo", awake=False):
     return None
 
 
-def auto_save_waypoint(d, trip_id, tr, start_ms=0, min_move_m=25, max_gap_s=90):
+def auto_save_waypoint(d, trip_id, tr, start_ms=0, min_move_m=20, max_gap_s=90):
     """Save queued GPS points (even ones recorded while offline) with their ORIGINAL times."""
     pts = sorted(tr.get("batch") or [{"lat": tr["lat"], "lng": tr["lng"], "acc": tr.get("acc"),
                                        "speed": tr.get("speed"), "ts": tr["ts"]}], key=lambda x: x["ts"])
@@ -3311,6 +3315,13 @@ def page_deliveries(d):
                     c1.metric("Exact Distance", f"{km:.1f} km")
                     c2.metric("Road Distance", f"{route_km:.1f} km" if route_km else "–")
                     c3.metric("Odometer KM", f"{odo_km:.1f} km" if odo_km else "–")
+                    with st.expander("✏️ Correct distance (manager)"):
+                        new_km = st.number_input("Real distance (km)", min_value=0.0, value=float(km),
+                                                 step=0.5, key=f"fixkm_{r.row_id}")
+                        if st.button("Save corrected distance", key=f"fixbtn_{r.row_id}",
+                                     use_container_width=True):
+                            update_cells("Trips", int(r.row_id), {"Distance": round(float(new_km), 1)})
+                            flash(f"✅ Distance corrected: {km:.1f} → {new_km:.1f} km")
 
                     s_lat = getattr(r, "Start_Lat", 0.0) or 0.0
                     s_lng = getattr(r, "Start_Lng", 0.0) or 0.0
@@ -3772,6 +3783,31 @@ def page_reports(d, start, end, period_label):
                 top.columns = ["Area", "Deliveries"]
                 st.plotly_chart(_style(px.bar(top, x="Deliveries", y="Area", orientation="h",
                                 title="Top delivery areas", color_discrete_sequence=[BLUE_HEX])), use_container_width=True)
+    erp_section("Km Accuracy Check", "GPS trip km vs real odometer (fuel log)")
+    try:
+        chk = []
+        for plate, g in f.groupby("Plate"):
+            g = g[pd.to_numeric(g["Odometer"], errors="coerce") > 0].sort_values("Date")
+            if len(g) < 2:
+                continue
+            span = float(g["Odometer"].max() - g["Odometer"].min())
+            d0, d1 = g["Date"].min(), g["Date"].max()
+            tt = t[(t["Plate"] == plate) & (t["Status"].str.lower() == "completed")
+                   & (t["Date"] > d0) & (t["Date"] <= d1)]
+            gps = float(tt["Distance"].sum())
+            diff = (gps - span) / span * 100 if span > 0 else 0.0
+            chk.append({"Plate": plate, "Odometer km": round(span, 1), "GPS trip km": round(gps, 1),
+                        "Difference %": round(diff, 1),
+                        "Result": "✅ Accurate" if abs(diff) <= 7 else
+                                  ("⚠️ GPS low (phone gaps or other driving)" if diff < 0 else "⚠️ GPS high (check trips)")})
+        if chk:
+            st.dataframe(pd.DataFrame(chk), use_container_width=True, hide_index=True)
+            st.caption("Needs 2+ fuel entries with odometer per vehicle. Within ±7% is normal; "
+                       "trips outside the app (other driving) make GPS lower.")
+        else:
+            st.info("Add odometer readings on 2+ fuel fill-ups per vehicle to see the accuracy check.")
+    except Exception as _e:
+        st.caption(f"Accuracy check unavailable: {_e}")
     erp_section("Vehicle Activity")
     st.dataframe(rep, hide_index=True, use_container_width=True)
 
